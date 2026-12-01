@@ -1,0 +1,121 @@
+# Implementación
+
+## Arquitectura
+
+```
+navegador ──HTTP──▶ server.py ──┬─ WSS  :8002  teclas, texto, eventos de teclado
+ (static/)          (stdlib)    ├─ HTTP :8001  info del equipo, apps
+                                ├─ HTTP :8080  DIAL (YouTube)
+                                ├─ HTTP :9197  UPnP (volumen)
+                                └─ UDP  :9     Wake-on-LAN
+```
+
+Un navegador no puede abrir sockets hacia la tele (certificado autofirmado, CORS, redes privadas),
+así que un proceso local hace de puente: sirve la interfaz y traduce pedidos HTTP a los protocolos
+de la tele. Todo vive en `server.py` y usa solo la biblioteca estándar de Python.
+
+| Archivo | Rol |
+|---|---|
+| `server.py` | Puente: servidor HTTP, cliente WebSocket, capa de seguridad. |
+| `static/index.html` | Estructura de la interfaz. |
+| `static/style.css` | Estética de tele de tubo (scanlines, fósforo, pixel art). |
+| `static/app.js` | Lógica: teclas, estado, íconos 8×8, estática de pantalla. |
+| `tests/test_server.py` | Tests de la capa HTTP con una tele falsa. |
+
+## Protocolos de la tele
+
+### Control remoto: WebSocket en 8002
+
+```
+wss://<tele>:8002/api/v2/channels/samsung.remote.control?name=<base64 nombre>&token=<token>
+```
+
+1. Sin token, la tele muestra un aviso para permitir el dispositivo.
+2. Al aceptar manda `ms.channel.connect` con `data.token`. Se guarda y se reutiliza.
+3. Si se rechaza manda `ms.channel.unauthorized`.
+
+Tecla:
+
+```json
+{"method": "ms.remote.control",
+ "params": {"Cmd": "Click", "DataOfCmd": "KEY_VOLUP", "Option": "false", "TypeOfRemote": "SendRemoteKey"}}
+```
+
+`Cmd` puede ser `Click`, o `Press` seguido de `Release` para una pulsación larga. El mapa de
+nombres a códigos `KEY_*` está en `KEYS`.
+
+Texto (solo con el teclado de Samsung abierto): `TypeOfRemote: "SendInputString"`, `Cmd` con el texto
+en base64 y `DataOfCmd: "base64"`, seguido de `SendInputEnd`. La tele avisa el estado del teclado con
+los eventos `ms.remote.imeStart`, `ms.remote.imeUpdate` y `ms.remote.imeEnd`; la interfaz los usa
+para indicar cuándo se puede escribir.
+
+El cliente WebSocket está implementado a mano (`WebSocket` en `server.py`): handshake HTTP, frames
+de texto enmascarados, ping/pong y fragmentación. Evita depender de un paquete externo.
+
+### Info y apps: REST en 8001
+
+- `GET /api/v2/` → nombre, modelo, `PowerState`, `wifiMac`.
+- `GET /api/v2/applications/<appId>` → 200 si la app está instalada.
+- `POST /api/v2/applications/<appId>` → la abre.
+
+Muchos modelos no responden el evento `ed.installedApp.get`, así que la lista de apps combina esa
+respuesta con un catálogo de IDs conocidos filtrado por los que la tele reporta instalados.
+
+### YouTube: DIAL en 8080
+
+```
+POST http://<tele>:8080/ws/apps/YouTube
+Origin: https://www.youtube.com
+Content-Type: text/plain
+
+launch=voice&va=search&vq=<búsqueda>      (o v=<id de video>)
+```
+
+Sin la cabecera `Origin` la tele responde 403. Es el camino para buscar en YouTube, cuyo teclado
+propio ignora el canal de texto.
+
+### Volumen: UPnP RenderingControl en 9197
+
+SOAP sobre `http://<tele>:9197/upnp/control/RenderingControl1`, acciones `GetVolume`, `GetMute` y
+`SetVolume`. Permite mostrar el nivel real y fijar un valor exacto.
+
+### Encendido: Wake-on-LAN
+
+Paquete mágico UDP al puerto 9 con la MAC de la tele (se aprende en la primera conexión). Requiere
+*Encender con dispositivo móvil* activo y estar en la misma red de capa 2.
+
+## API del puente
+
+Todas bajo `/api/`. Las `POST` requieren `X-TV-Remote: 1` y cuerpo JSON.
+
+| Método | Ruta | Cuerpo | Respuesta |
+|---|---|---|---|
+| GET | `status` | – | estado, nombre, encendido, volumen, teclado activo |
+| GET | `apps` | – | `[{id, name}]` |
+| GET | `events` | – | últimos eventos de la tele (depuración) |
+| POST | `connect` | `{host}` | `{ok, message}` |
+| POST | `disconnect` / `forget` | `{}` | `{ok}` |
+| POST | `discover` | `{}` | `[{host, name, model}]` |
+| POST | `key` | `{key, long?}` | `{ok}` |
+| POST | `text` | `{text}` | `{ok}` |
+| POST | `launch` | `{id}` | `{ok}` |
+| POST | `youtube` | `{query}` | `{ok, mode}` |
+| POST | `volume` | `{level}` | `{ok, volume}` |
+| POST | `wake` | `{}` | `{ok, message}` |
+
+Errores: `400` entrada inválida, `401` falta contraseña, `403` host/origen/usuario no permitido,
+`409` la tele no está disponible, `429` demasiados intentos.
+
+## Interfaz
+
+- Rutas relativas (`api/...`, `static/...`) para poder publicarse en una subruta.
+- Sin scripts ni estilos en línea, para que la política de contenido (CSP) sea estricta.
+- Los íconos son mapas de 8×8 dibujados como rectángulos SVG (`ICONS` en `app.js`).
+- La estática de la pantalla es un `canvas` de 160×90 escalado con `image-rendering: pixelated`.
+- Respeta `prefers-reduced-motion`: sin animación de encendido, parpadeo ni estática animada.
+
+## Agregar otra marca de tele
+
+`SamsungTV` es la única clase que conoce el protocolo. Para otra marca alcanza con una clase que
+exponga los mismos métodos (`connect`, `key`, `text`, `apps`, `launch`, `info`, `discover`,
+`set_volume`, `wake`, `youtube`) y pasarla a `make_handler`.

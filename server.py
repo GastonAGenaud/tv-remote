@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""Control remoto web para teles Samsung (Tizen) por red. Solo stdlib."""
+"""tv-remote: control remoto web para teles Samsung (Tizen) por red local.
+
+Solo stdlib. Ver docs/IMPLEMENTATION.md y docs/SECURITY.md.
+"""
 import argparse
 import base64
 import collections
 import concurrent.futures as cf
+import hashlib
+import hmac
+import ipaddress
 import json
 import os
 import re
 import socket
 import ssl
 import struct
+import sys
 import threading
 import time
 import urllib.request
@@ -17,9 +24,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+__version__ = "1.0.0"
 HERE = Path(__file__).resolve().parent
-CONFIG = Path.home() / ".config" / "tv-remote" / "config.json"
-CLIENT_NAME = "Control PC"
+STATIC_DIR = HERE / "static"
+STATIC = {
+    "style.css": "text/css; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "favicon.svg": "image/svg+xml",
+}
+MAX_BODY = 4096
 
 KEYS = {
     "up": "KEY_UP", "down": "KEY_DOWN", "left": "KEY_LEFT", "right": "KEY_RIGHT", "ok": "KEY_ENTER",
@@ -31,7 +44,7 @@ KEYS = {
     **{str(n): f"KEY_{n}" for n in range(10)},
 }
 
-# appIds de Samsung Tizen (se filtran por los que están instalados)
+# appIds de Samsung Tizen (se muestran solo los instalados)
 KNOWN_APPS = {
     "111299001912": "YouTube",
     "3201907018807": "Netflix",
@@ -42,7 +55,6 @@ KNOWN_APPS = {
     "3201807016597": "Apple TV",
     "3201512006963": "Plex",
     "3201908019041": "Apple Music",
-    "3201710015037": "Google Play Movies",
     "3202203026841": "Paramount+",
     "3201911019505": "Pluto TV",
     "3201909019175": "Mercado Play",
@@ -51,23 +63,53 @@ KNOWN_APPS = {
     "3201812017479": "Crunchyroll",
     "3201505002690": "Kodi",
     "org.tizen.browser": "Internet",
-    "3201907018784": "Facebook Watch",
-    "11101200001": "Netflix (legacy)",
-    "111477001142": "Universal Guide",
 }
 
 
-def load_config():
+def log(level, msg):
+    print(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {level} {msg}", file=sys.stderr, flush=True)
+
+
+def env(name, default=None):
+    return os.environ.get(f"TV_REMOTE_{name}", default)
+
+
+def csv(value):
+    return [v.strip() for v in (value or "").split(",") if v.strip()]
+
+
+class Settings:
+    def __init__(self, **kw):
+        self.host = kw.get("host", "127.0.0.1")
+        self.port = int(kw.get("port", 8765))
+        self.token = kw.get("token") or None
+        self.allowed_hosts = {h.lower() for h in kw.get("allowed_hosts", [])} | {"localhost", "127.0.0.1", "::1"}
+        self.tailscale_users = {u.lower() for u in kw.get("tailscale_users", [])}
+        self.base_path = (kw.get("base_path") or "").rstrip("/")
+        self.subnet = kw.get("subnet") or None
+        self.client_name = kw.get("client_name") or "TV Remote"
+        self.config_path = Path(kw.get("config_path") or Path.home() / ".config" / "tv-remote" / "config.json")
+        self.insecure = bool(kw.get("insecure"))
+
+    @property
+    def loopback(self):
+        return self.host in ("127.0.0.1", "localhost", "::1")
+
+
+def load_config(path):
     try:
-        return json.loads(CONFIG.read_text())
+        return json.loads(Path(path).read_text())
     except Exception:
         return {}
 
 
-def save_config(cfg):
-    CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG.write_text(json.dumps(cfg, indent=2))
-    CONFIG.chmod(0o600)
+def save_config(path, cfg):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2))
+    tmp.chmod(0o600)  # guarda el token de la tele
+    tmp.replace(path)
 
 
 def local_ip():
@@ -79,15 +121,27 @@ def local_ip():
         s.close()
 
 
+def tv_address(host):
+    """Solo IPs privadas: el server nunca debe usarse para llegar a hosts arbitrarios (SSRF)."""
+    try:
+        ip = ipaddress.ip_address(str(host).strip())
+    except ValueError:
+        raise ValueError("Escribí la IP de la tele (ej. 192.168.1.50)")
+    if ip.version != 4 or not ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+        raise ValueError("La tele tiene que ser una IP privada de tu red")
+    return str(ip)
+
+
 def http_json(url, method="GET", timeout=3):
     req = urllib.request.Request(url, method=method)
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        body = r.read()
+        body = r.read(1_000_000)
         return json.loads(body) if body else {}
 
 
 class WebSocket:
-    """Cliente WebSocket mínimo (texto, sin fragmentación) sobre TLS sin verificar: la tele usa certificado propio."""
+    """Cliente WebSocket mínimo sobre TLS. La tele usa un certificado autofirmado: no se valida contra
+    una CA, pero se expone su huella para fijarla en la primera conexión (trust on first use)."""
 
     def __init__(self, host, port, path, timeout=10):
         ctx = ssl.create_default_context()
@@ -95,10 +149,16 @@ class WebSocket:
         ctx.verify_mode = ssl.CERT_NONE
         raw = socket.create_connection((host, port), timeout=timeout)
         self.sock = ctx.wrap_socket(raw, server_hostname=host)
+        self.fingerprint = hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest()
+        self.wlock = threading.Lock()
+        self.buf = b""
+        self._path, self._host, self._port = path, host, port
+
+    def handshake(self):
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((
-            f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            f"GET {self._path} HTTP/1.1\r\nHost: {self._host}:{self._port}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
         resp = b""
         while b"\r\n\r\n" not in resp:
             chunk = self.sock.recv(4096)
@@ -108,10 +168,9 @@ class WebSocket:
         head, self.buf = resp.split(b"\r\n\r\n", 1)
         if b" 101 " not in head.split(b"\r\n")[0]:
             raise ConnectionError(head.split(b"\r\n")[0].decode(errors="replace"))
-        self.sock.settimeout(None)
-        self.wlock = threading.Lock()
 
-    def _frame(self, opcode, data):
+    @staticmethod
+    def encode_frame(opcode, data, mask):
         hdr = bytearray([0x80 | opcode])
         n = len(data)
         if n < 126:
@@ -120,9 +179,11 @@ class WebSocket:
             hdr += bytes([0x80 | 126]) + struct.pack(">H", n)
         else:
             hdr += bytes([0x80 | 127]) + struct.pack(">Q", n)
-        mask = os.urandom(4)
+        return bytes(hdr) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+    def _frame(self, opcode, data):
         with self.wlock:
-            self.sock.sendall(bytes(hdr) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+            self.sock.sendall(self.encode_frame(opcode, data, os.urandom(4)))
 
     def send(self, obj):
         self._frame(0x1, json.dumps(obj).encode())
@@ -145,6 +206,8 @@ class WebSocket:
                 n = struct.unpack(">H", self._read(2))[0]
             elif n == 127:
                 n = struct.unpack(">Q", self._read(8))[0]
+            if n > 4_000_000:
+                raise ConnectionError("frame demasiado grande")
             mask = self._read(4) if b2 & 0x80 else None
             data = self._read(n)
             if mask:
@@ -163,67 +226,85 @@ class WebSocket:
     def close(self):
         try:
             self._frame(0x8, b"")
+        except Exception:
+            pass
+        try:
             self.sock.close()
         except Exception:
             pass
 
 
 class SamsungTV:
-    def __init__(self):
-        cfg = load_config()
+    def __init__(self, settings):
+        self.settings = settings
+        cfg = load_config(settings.config_path)
         self.host = cfg.get("host")
         self.token = cfg.get("token")
         self.mac = cfg.get("mac")
+        self.pin = cfg.get("cert_sha256")
         self.ws = None
-        self.state = "none"  # none | connecting | connected | denied | offline
+        self.state = "none"  # none | connecting | connected | denied | offline | cert_changed
         self.lock = threading.Lock()
         self.waiters = {}
         self.playing = False
-        self.events = collections.deque(maxlen=30)  # últimos eventos de la tele, para depurar
         self.ime = None  # None = sin campo de texto activo; str = contenido actual
+        self.events = collections.deque(maxlen=30)
+        self._info = (0, {})
+
+    def _save(self):
+        save_config(self.settings.config_path,
+                    {"host": self.host, "token": self.token, "mac": self.mac, "cert_sha256": self.pin})
 
     # --- conexión ---
     def connect(self, host=None, wait=30):
         with self.lock:
-            if host and host != self.host:
-                self.host, self.token = host.strip(), None
+            if host:
+                host = tv_address(host)
+                if host != self.host:
+                    self.host, self.token, self.pin, self.mac = host, None, None, None
             if not self.host:
-                raise RuntimeError("Falta la IP de la tele")
+                raise ValueError("Falta la IP de la tele")
             self._close()
             try:
-                info = http_json(f"http://{self.host}:8001/api/v2/")["device"]
-                self.mac = info.get("wifiMac") or self.mac
+                self.mac = http_json(f"http://{self.host}:8001/api/v2/")["device"].get("wifiMac") or self.mac
             except Exception:
                 pass
-            name = base64.b64encode(CLIENT_NAME.encode()).decode()
+            name = base64.b64encode(self.settings.client_name.encode()).decode()
             path = f"/api/v2/channels/samsung.remote.control?name={quote(name)}"
             if self.token:
-                path += f"&token={self.token}"
+                path += f"&token={quote(str(self.token))}"
             self.state = "connecting"
             try:
                 ws = WebSocket(self.host, 8002, path)
-            except OSError as e:
+            except OSError:
                 self.state = "offline"
-                return {"ok": False, "message": f"No pude abrir la conexión: {e}"}
-            # La primera vez la tele muestra "Permitir"; esperamos la respuesta.
-            ws.sock.settimeout(wait)
+                return {"ok": False, "message": "No pude abrir la conexión. ¿La tele está encendida y en la misma red?"}
+            if self.pin and not hmac.compare_digest(self.pin, ws.fingerprint):
+                ws.close()
+                self.state = "cert_changed"
+                log("WARN", f"certificado de {self.host} cambió: esperado {self.pin[:16]}…, recibido {ws.fingerprint[:16]}…")
+                return {"ok": False, "message": "El certificado de la tele cambió desde la última vez. Si la "
+                                                "reseteaste o actualizaste, tocá Olvidar y volvé a conectar."}
             try:
+                ws.handshake()
+                # La primera vez la tele muestra "Permitir"; esperamos la respuesta.
+                ws.sock.settimeout(wait)
                 msg = ws.recv()
             except Exception:
                 ws.close()
                 self.state = "offline"
-                return {"ok": False, "message": "La tele no respondió (¿aceptaste el permiso?)"}
+                return {"ok": False, "message": "La tele no respondió. ¿Aceptaste el permiso en pantalla?"}
             ws.sock.settimeout(None)
             event = msg.get("event")
             if event != "ms.channel.connect":
                 ws.close()
                 self.state = "denied" if event == "ms.channel.unauthorized" else "offline"
-                return {"ok": False, "message": "La tele rechazó la conexión. Revisá Ajustes → General → "
-                                                "Administrador de dispositivos externos → Administrador de conexión."}
+                return {"ok": False, "message": "La tele rechazó la conexión. Habilitá este control en Ajustes → "
+                                                "General → Administrador de dispositivos externos."}
             self.token = msg.get("data", {}).get("token") or self.token
-            self.ws = ws
-            self.state = "connected"
-            save_config({"host": self.host, "token": self.token, "mac": self.mac})
+            self.pin = self.pin or ws.fingerprint
+            self.ws, self.state = ws, "connected"
+            self._save()
             threading.Thread(target=self._reader, args=(ws,), daemon=True).start()
             return {"ok": True, "message": f"Conectado a {self.host}"}
 
@@ -247,8 +328,7 @@ class SamsungTV:
                     self.waiters.pop(ev).set_result(msg)
         except Exception:
             if self.ws is ws:
-                self.ws = None
-                self.state = "offline"
+                self.ws, self.state, self.ime = None, "offline", None
 
     def _close(self):
         if self.ws:
@@ -259,6 +339,15 @@ class SamsungTV:
         with self.lock:
             self._close()
             self.state = "none"
+        return {"ok": True}
+
+    def forget(self):
+        """Olvida la tele: borra IP, token y huella del certificado."""
+        with self.lock:
+            self._close()
+            self.host = self.token = self.mac = self.pin = None
+            self.state = "none"
+            self._save()
         return {"ok": True}
 
     def _send(self, obj):
@@ -273,7 +362,7 @@ class SamsungTV:
             except OSError:
                 self.ws = None
                 if attempt == 2:
-                    raise
+                    raise RuntimeError("Se cortó la conexión con la tele")
 
     # --- comandos ---
     def _remote(self, cmd, data, kind="SendRemoteKey"):
@@ -281,23 +370,28 @@ class SamsungTV:
             "Cmd": cmd, "DataOfCmd": data, "Option": "false", "TypeOfRemote": kind}})
 
     def key(self, name, long=False):
+        name = str(name)
         if name == "play_pause":
             self.playing = not self.playing
             name = "play" if self.playing else "pause"
         if name == "power" and not self.reachable():
             return self.wake()
-        code = KEYS.get(name) or (name if str(name).startswith("KEY_") else None)
+        code = KEYS.get(name) or (name if re.fullmatch(r"KEY_[A-Z0-9_]{1,24}", name) else None)
         if not code:
-            raise ValueError(f"Tecla desconocida: {name}")
+            raise ValueError(f"Tecla desconocida: {name[:30]}")
         if long:
             self._remote("Press", code)
             time.sleep(1.2)
             self._remote("Release", code)
         else:
             self._remote("Click", code)
+        self._info = (0, {})
         return {"ok": True}
 
     def text(self, text):
+        text = str(text)
+        if not text or len(text) > 500:
+            raise ValueError("El texto tiene que tener entre 1 y 500 caracteres")
         self._remote(base64.b64encode(text.encode()).decode(), "base64", "SendInputString")
         self._remote("", "", "SendInputEnd")
         return {"ok": True}
@@ -310,37 +404,80 @@ class SamsungTV:
 
     def wake(self):
         if not self.mac:
-            raise RuntimeError("No conozco la MAC de la tele para encenderla")
-        mac = bytes.fromhex(self.mac.replace(":", ""))
-        packet = b"\xff" * 6 + mac * 16
+            raise RuntimeError("No conozco la MAC de la tele: conectala una vez estando encendida")
+        packet = b"\xff" * 6 + bytes.fromhex(self.mac.replace(":", "").replace("-", "")) * 16
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            bcast = ".".join(local_ip().split(".")[:3]) + ".255"
+            targets = {"255.255.255.255", ".".join(self.host.split(".")[:3]) + ".255"}
             for _ in range(3):
-                for target in (bcast, "255.255.255.255"):
-                    s.sendto(packet, (target, 9))
-        return {"ok": True, "message": "Mandé Wake-on-LAN. Requiere 'Encender con dispositivo móvil' activado en la tele."}
+                for target in targets:
+                    try:
+                        s.sendto(packet, (target, 9))
+                    except OSError:
+                        pass
+        return {"ok": True, "message": "Mandé Wake-on-LAN. Necesita 'Encender con dispositivo móvil' activo en la tele."}
+
+    def _soap(self, action, args=""):
+        ns = "urn:schemas-upnp-org:service:RenderingControl:1"
+        body = (f'<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+                f's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{ns}">'
+                f"<InstanceID>0</InstanceID><Channel>Master</Channel>{args}</u:{action}></s:Body></s:Envelope>")
+        req = urllib.request.Request(
+            f"http://{self.host}:9197/upnp/control/RenderingControl1", data=body.encode(), method="POST",
+            headers={"Content-Type": 'text/xml; charset="utf-8"', "SOAPACTION": f'"{ns}#{action}"'})
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return r.read(100_000).decode(errors="replace")
+
+    def set_volume(self, level):
+        try:
+            level = int(level)
+        except (TypeError, ValueError):
+            raise ValueError("El volumen va de 0 a 100")
+        if not 0 <= level <= 100:
+            raise ValueError("El volumen va de 0 a 100")
+        if not self.host:
+            raise RuntimeError("La tele no está conectada")
+        try:
+            self._soap("SetVolume", f"<DesiredVolume>{level}</DesiredVolume>")
+        except OSError:
+            raise RuntimeError("La tele no aceptó el cambio de volumen")
+        self._info = (0, {})
+        return {"ok": True, "volume": level}
 
     def info(self):
+        ts, cached = self._info
+        if time.time() - ts < 2:
+            return cached
         try:
             d = http_json(f"http://{self.host}:8001/api/v2/", timeout=2)["device"]
+            data = {"name": d.get("name"), "model": d.get("modelName"), "power": d.get("PowerState", "on")}
         except Exception:
-            return {"power": "off"}
-        return {"name": d.get("name"), "model": d.get("modelName"), "power": d.get("PowerState", "on")}
+            data = {"power": "off"}
+        if data["power"] == "on":
+            try:
+                m = re.search(r"<CurrentVolume>(\d+)", self._soap("GetVolume"))
+                data["volume"] = int(m.group(1)) if m else None
+                data["muted"] = "<CurrentMute>1" in self._soap("GetMute")
+            except Exception:
+                pass
+        self._info = (time.time(), data)
+        return data
 
     def apps(self):
+        if not self.host:
+            raise RuntimeError("La tele no está conectada")
         found = {}
-        # 1) La tele puede listar sus apps instaladas por el canal (no todas las versiones lo hacen).
+        # 1) Algunas teles listan sus apps por el canal.
         try:
             fut = cf.Future()
             self.waiters["ed.installedApp.get"] = fut
             self._send({"method": "ms.channel.emit", "params": {"event": "ed.installedApp.get", "to": "host"}})
-            for a in fut.result(timeout=4).get("data", {}).get("data", []):
-                found[a["appId"]] = a.get("name") or a["appId"]
+            for a in fut.result(timeout=2.5).get("data", {}).get("data", []):
+                found[str(a["appId"])] = a.get("name") or str(a["appId"])
         except Exception:
             self.waiters.pop("ed.installedApp.get", None)
 
-        # 2) Sumamos las conocidas que respondan como instaladas.
+        # 2) Sumamos las conocidas que la tele reporte como instaladas.
         def probe(app_id):
             try:
                 http_json(f"http://{self.host}:8001/api/v2/applications/{app_id}", timeout=3)
@@ -357,122 +494,288 @@ class SamsungTV:
         return apps
 
     def launch(self, app_id):
-        if not app_id.replace(".", "").isalnum():
+        app_id = str(app_id)
+        if not re.fullmatch(r"[A-Za-z0-9.]{1,64}", app_id):
             raise ValueError("appId inválido")
+        if not self.host:
+            raise RuntimeError("La tele no está conectada")
         try:
             http_json(f"http://{self.host}:8001/api/v2/applications/{app_id}", method="POST", timeout=4)
         except Exception:
             self._send({"method": "ms.channel.emit", "params": {
-                "event": "ed.apps.launch", "to": "host",
-                "data": {"appId": app_id, "action_type": "DEEP_LINK"}}})
+                "event": "ed.apps.launch", "to": "host", "data": {"appId": app_id, "action_type": "DEEP_LINK"}}})
         return {"ok": True}
-
 
     def youtube(self, query):
         """Abre YouTube con una búsqueda, o reproduce un video si es un link (DIAL, puerto 8080)."""
-        query = query.strip()
-        if not query:
-            raise ValueError("Falta la búsqueda")
+        query = str(query).strip()
+        if not query or len(query) > 200:
+            raise ValueError("La búsqueda tiene que tener entre 1 y 200 caracteres")
+        if not self.host:
+            raise RuntimeError("La tele no está conectada")
         m = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/live/)([\w-]{11})", query)
         params = {"v": m.group(1)} if m else {"launch": "voice", "va": "search", "vq": query}
         req = urllib.request.Request(
             f"http://{self.host}:8080/ws/apps/YouTube", data=urlencode(params).encode(), method="POST",
             # Sin Origin la tele responde 403.
             headers={"Content-Type": "text/plain; charset=utf-8", "Origin": "https://www.youtube.com"})
-        with urllib.request.urlopen(req, timeout=8):
-            pass
+        try:
+            with urllib.request.urlopen(req, timeout=8):
+                pass
+        except OSError:
+            raise RuntimeError("La tele no aceptó abrir YouTube")
         return {"ok": True, "mode": "video" if m else "search"}
 
-def discover():
-    """Busca teles Samsung en la /24 local (API REST en el puerto 8001)."""
-    base = ".".join(local_ip().split(".")[:3])
+    def discover(self):
+        """Busca teles Samsung (API REST en el puerto 8001) en la subred configurada o en la /24 local."""
+        if self.settings.subnet:
+            net = ipaddress.ip_network(self.settings.subnet, strict=False)
+        else:
+            base = self.host or local_ip()
+            net = ipaddress.ip_network(".".join(base.split(".")[:3]) + ".0/24")
+        if net.num_addresses > 1024 or not net.is_private:
+            raise ValueError("La subred tiene que ser privada y de hasta 1024 direcciones")
 
-    def probe(host):
-        try:
-            d = http_json(f"http://{host}:8001/api/v2/", timeout=1.2)["device"]
-            return {"host": host, "name": d.get("name"), "model": d.get("modelName")}
-        except Exception:
-            return None
+        def probe(host):
+            try:
+                d = http_json(f"http://{host}:8001/api/v2/", timeout=1.2)["device"]
+                return {"host": str(host), "name": d.get("name"), "model": d.get("modelName")}
+            except Exception:
+                return None
 
-    with cf.ThreadPoolExecutor(128) as ex:
-        return [r for r in ex.map(probe, [f"{base}.{i}" for i in range(1, 255)]) if r]
-
-
-tv = SamsungTV()
+        with cf.ThreadPoolExecutor(128) as ex:
+            return [r for r in ex.map(probe, net.hosts()) if r]
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
+class Limiter:
+    """Frena la fuerza bruta: tras `limit` fallos en `window` segundos, esa IP queda bloqueada."""
 
-    def _json(self, data, status=200):
-        body = json.dumps(data).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+    def __init__(self, limit=8, window=60):
+        self.limit, self.window = limit, window
+        self.fails = collections.defaultdict(collections.deque)
+        self.lock = threading.Lock()
 
-    def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n) or b"{}")
+    def blocked(self, ip):
+        with self.lock:
+            q = self.fails[ip]
+            while q and time.time() - q[0] > self.window:
+                q.popleft()
+            if not q:
+                self.fails.pop(ip, None)
+            return len(q) >= self.limit
 
-    def do_GET(self):
-        try:
-            if self.path in ("/", "/index.html"):
-                body = (HERE / "index.html").read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            elif self.path == "/api/status":
-                data = {"host": tv.host, "state": tv.state, "ime": tv.ime}
+    def fail(self, ip):
+        with self.lock:
+            self.fails[ip].append(time.time())
+
+
+class Denied(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
+        "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cache-Control": "no-store",
+}
+
+
+def make_handler(settings, tv, limiter=None):
+    limiter = limiter or Limiter()
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "tv-remote"
+        sys_version = ""
+        timeout = 20  # corta conexiones colgadas (slowloris)
+
+        def log_message(self, *a):
+            pass
+
+        def _send(self, status, body, ctype):
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in SECURITY_HEADERS.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, data, status=200):
+            self._send(status, json.dumps(data).encode(), "application/json")
+
+        def _client(self):
+            peer = self.client_address[0]
+            fwd = self.headers.get("X-Forwarded-For")
+            # Solo confiamos en el proxy si corre en esta misma máquina (tailscale serve, nginx local).
+            if fwd and ipaddress.ip_address(peer).is_loopback:
+                return fwd.split(",")[0].strip()[:64]
+            return peer
+
+        def _route(self):
+            path = self.path.split("?", 1)[0]
+            bp = settings.base_path
+            if bp and (path == bp or path.startswith(bp + "/")):
+                path = path[len(bp):] or "/"
+            return path
+
+        def _check_host(self):
+            if "*" in settings.allowed_hosts:
+                return
+            host = (self.headers.get("Host") or "").strip().lower()
+            host = host[1:host.index("]")] if host.startswith("[") and "]" in host else host.split(":")[0]
+            if host not in settings.allowed_hosts:
+                log("WARN", f"host rechazado: {host[:80]!r} desde {self._client()}")
+                raise Denied(403, "host no permitido")
+
+        def _check_auth(self):
+            ip = self._client()
+            if settings.tailscale_users:
+                user = (self.headers.get("Tailscale-User-Login") or "").lower()
+                if user not in settings.tailscale_users:
+                    log("WARN", f"usuario de tailnet rechazado: {user[:80]!r} desde {ip}")
+                    raise Denied(403, "tu usuario de Tailscale no está autorizado")
+            if settings.token:
+                if limiter.blocked(ip):
+                    raise Denied(429, "demasiados intentos, esperá un minuto")
+                auth = self.headers.get("Authorization") or ""
+                given = auth[7:] if auth.startswith("Bearer ") else ""
+                if not hmac.compare_digest(given.encode(), settings.token.encode()):
+                    if given:
+                        limiter.fail(ip)
+                        log("WARN", f"contraseña incorrecta desde {ip}")
+                    raise Denied(401, "falta la contraseña o es incorrecta")
+
+        def _check_same_origin(self):
+            origin = self.headers.get("Origin")
+            if origin and origin.split("://", 1)[-1].lower() != (self.headers.get("Host") or "").lower():
+                raise Denied(403, "origen no permitido")
+
+        def _handle(self, fn):
+            try:
+                self._check_host()
+                fn(self._route())
+            except Denied as d:
+                self._json({"error": d.message}, d.status)
+            except ValueError as e:
+                self._json({"error": str(e)}, 400)
+            except RuntimeError as e:
+                self._json({"error": str(e)}, 409)
+            except Exception as e:  # nunca filtramos detalles internos al cliente
+                log("ERROR", f"{self.command} {self.path[:80]}: {type(e).__name__}: {e}")
+                self._json({"error": "error interno"}, 500)
+
+        def do_GET(self):
+            self._handle(self._get)
+
+        def do_POST(self):
+            self._handle(self._post)
+
+        def _get(self, path):
+            if path in ("/", "/index.html"):
+                return self._send(200, (STATIC_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if path.startswith("/static/") and path[8:] in STATIC:
+                return self._send(200, (STATIC_DIR / path[8:]).read_bytes(), STATIC[path[8:]])
+            if path == "/healthz":
+                return self._send(200, b"ok", "text/plain")
+            if not path.startswith("/api/"):
+                raise Denied(404, "not found")
+            self._check_auth()
+            if path == "/api/status":
+                data = {"host": tv.host, "state": tv.state, "ime": tv.ime, "version": __version__,
+                        "user": self.headers.get("Tailscale-User-Login") if settings.tailscale_users else None}
                 if tv.host:
                     data.update(tv.info())
-                self._json(data)
-            elif self.path == "/api/events":
-                self._json(list(tv.events))
-            elif self.path == "/api/apps":
-                self._json(tv.apps())
-            else:
-                self._json({"error": "not found"}, 404)
-        except Exception as e:
-            self._json({"error": str(e)}, 500)
+                return self._json(data)
+            if path == "/api/apps":
+                return self._json(tv.apps())
+            if path == "/api/events":
+                return self._json(list(tv.events))
+            raise Denied(404, "not found")
 
-    def do_POST(self):
-        # Header custom: un sitio ajeno no puede mandarlo sin preflight CORS (que no respondemos).
-        if self.headers.get("X-TV-Remote") != "1":
-            return self._json({"error": "forbidden"}, 403)
-        try:
-            b = self._body()
+        def _post(self, path):
+            if not path.startswith("/api/"):
+                raise Denied(404, "not found")
+            # Header custom + JSON: un sitio ajeno no puede mandarlos sin preflight CORS (que no respondemos).
+            if self.headers.get("X-TV-Remote") != "1":
+                raise Denied(403, "forbidden")
+            self._check_same_origin()
+            self._check_auth()
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise Denied(400, "Content-Length inválido")
+            if n < 0 or n > MAX_BODY:
+                raise Denied(413, "pedido demasiado grande")
+            try:
+                b = json.loads(self.rfile.read(n) or b"{}")
+                if not isinstance(b, dict):
+                    raise ValueError
+            except ValueError:
+                raise Denied(400, "JSON inválido")
             routes = {
                 "/api/connect": lambda: tv.connect(b.get("host")),
                 "/api/disconnect": tv.disconnect,
-                "/api/discover": discover,
-                "/api/key": lambda: tv.key(b["key"], b.get("long", False)),
-                "/api/text": lambda: tv.text(b["text"]),
-                "/api/launch": lambda: tv.launch(b["id"]),
-                "/api/youtube": lambda: tv.youtube(b["query"]),
+                "/api/forget": tv.forget,
+                "/api/discover": tv.discover,
+                "/api/key": lambda: tv.key(b.get("key", ""), bool(b.get("long"))),
+                "/api/text": lambda: tv.text(b.get("text", "")),
+                "/api/launch": lambda: tv.launch(b.get("id", "")),
+                "/api/youtube": lambda: tv.youtube(b.get("query", "")),
+                "/api/volume": lambda: tv.set_volume(b.get("level", -1)),
                 "/api/wake": tv.wake,
             }
-            if self.path not in routes:
-                return self._json({"error": "not found"}, 404)
-            self._json(routes[self.path]())
-        except Exception as e:
-            self._json({"error": str(e)}, 500)
+            if path not in routes:
+                raise Denied(404, "not found")
+            self._json(routes[path]())
+
+    return Handler
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description="Control remoto web para teles Samsung (Tizen)")
+    ap.add_argument("--host", default=env("HOST", "127.0.0.1"), help="interfaz donde escuchar (default 127.0.0.1)")
+    ap.add_argument("--port", type=int, default=int(env("PORT", "8765")))
+    ap.add_argument("--token", default=env("TOKEN"), help="contraseña de acceso (mejor por TV_REMOTE_TOKEN)")
+    ap.add_argument("--allowed-hosts", default=env("ALLOWED_HOSTS", ""),
+                    help="nombres/IPs extra aceptados en la cabecera Host, separados por coma")
+    ap.add_argument("--tailscale-users", default=env("TAILSCALE_USERS", ""),
+                    help="logins de Tailscale autorizados (detrás de `tailscale serve`)")
+    ap.add_argument("--base-path", default=env("BASE_PATH", ""), help="prefijo si se publica en una subruta")
+    ap.add_argument("--subnet", default=env("SUBNET"), help="subred donde buscar teles (ej. 192.168.1.0/24)")
+    ap.add_argument("--name", default=env("NAME", "TV Remote"), help="nombre que la tele muestra al pedir permiso")
+    ap.add_argument("--config", default=env("CONFIG"), help="archivo donde guardar IP y token de la tele")
+    ap.add_argument("--insecure", action="store_true", default=env("INSECURE") == "1",
+                    help="permite escuchar fuera de localhost sin contraseña (no recomendado)")
+    a = ap.parse_args(argv)
+    return Settings(host=a.host, port=a.port, token=a.token, allowed_hosts=csv(a.allowed_hosts),
+                    tailscale_users=csv(a.tailscale_users), base_path=a.base_path, subnet=a.subnet,
+                    client_name=a.name, config_path=a.config, insecure=a.insecure)
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Control remoto web para teles Samsung")
-    ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--host", default="127.0.0.1",
-                    help="0.0.0.0 para usarlo desde el celular (cualquiera en la LAN podrá controlar la tele)")
-    args = ap.parse_args()
+    settings = parse_args()
+    if not settings.loopback and not (settings.token or settings.tailscale_users or settings.insecure):
+        raise SystemExit(
+            "Escuchar fuera de localhost exige una contraseña: definí TV_REMOTE_TOKEN "
+            "(por ejemplo con: python3 -c \"import secrets; print(secrets.token_urlsafe(24))\").")
+    if settings.token and len(settings.token) < 16:
+        log("WARN", "la contraseña tiene menos de 16 caracteres: usá una más larga")
+    tv = SamsungTV(settings)
     if tv.host and tv.token:
-        print(f"Reconectando a {tv.host}...", tv.connect(wait=5)["message"])
-    srv = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"Control remoto en http://localhost:{args.port}")
+        log("INFO", f"reconectando a {tv.host}: {tv.connect(wait=5)['message']}")
+    srv = ThreadingHTTPServer((settings.host, settings.port), make_handler(settings, tv))
+    srv.daemon_threads = True
+    auth = [n for n, on in (("contraseña", settings.token), ("usuarios de Tailscale", settings.tailscale_users)) if on]
+    log("INFO", f"tv-remote {__version__} en http://{settings.host}:{settings.port}{settings.base_path}/ "
+                f"(acceso: {' + '.join(auth) or 'solo esta máquina'})")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

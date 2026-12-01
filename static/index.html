@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>TV Remote · control retro para Samsung TV</title>
+<link rel="icon" href="static/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<div class="tv">
+  <div class="tube">
+    <div class="content">
+      <header class="top">
+        <h1>TV<span>·</span>REMOTE</h1>
+        <p class="tagline">CONTROL POR RED <span id="clock">--:--</span></p>
+      </header>
+
+      <main>
+        <div class="col-left">
+        <section class="remote" aria-label="Control remoto">
+          <div class="ir"><span class="ir-led" id="ir"></span><span class="ir-label">IR</span></div>
+
+          <div class="row">
+            <button class="power" data-key="power" data-icon="power" title="Encender/apagar (P)" aria-label="Encender o apagar"></button>
+            <button data-key="input" data-icon="input" title="Entrada / fuente" aria-label="Entrada"></button>
+            <button data-key="menu" data-icon="menu" title="Ajustes / menú" aria-label="Ajustes"></button>
+          </div>
+
+          <div class="dpad">
+            <button class="up" data-key="up" data-icon="up" aria-label="Arriba"></button>
+            <button class="left" data-key="left" data-icon="left" aria-label="Izquierda"></button>
+            <button class="ok" data-key="ok">OK</button>
+            <button class="right" data-key="right" data-icon="right" aria-label="Derecha"></button>
+            <button class="down" data-key="down" data-icon="down" aria-label="Abajo"></button>
+          </div>
+
+          <div class="row">
+            <button data-key="back" data-icon="back" title="Atrás (Backspace / Esc)" aria-label="Atrás"></button>
+            <button data-key="home" data-icon="home" title="Inicio (H)" aria-label="Inicio"></button>
+            <button data-key="exit" data-icon="exit" title="Salir (X)" aria-label="Salir"></button>
+          </div>
+
+          <div class="rockers">
+            <div class="rocker">
+              <button data-key="vol_up" data-repeat data-icon="plus" title="Subir volumen (+)" aria-label="Subir volumen"></button>
+              <span>VOL</span>
+              <button data-key="vol_down" data-repeat data-icon="minus" title="Bajar volumen (−)" aria-label="Bajar volumen"></button>
+            </div>
+            <div class="rocker">
+              <button data-key="ch_up" data-icon="chevup" title="Canal +" aria-label="Canal siguiente"></button>
+              <span>CH</span>
+              <button data-key="ch_down" data-icon="chevdown" title="Canal −" aria-label="Canal anterior"></button>
+            </div>
+          </div>
+
+          <div class="row">
+            <button data-key="rewind" data-repeat data-icon="rewind" title="Retroceder (,)" aria-label="Retroceder"></button>
+            <button data-key="play_pause" data-icon="playpause" title="Play / pausa (Espacio)" aria-label="Play o pausa"></button>
+            <button data-key="ff" data-repeat data-icon="ff" title="Adelantar (.)" aria-label="Adelantar"></button>
+          </div>
+          <div class="row">
+            <button data-key="mute" data-icon="mute" title="Silencio (M)" aria-label="Silencio"></button>
+            <button data-key="tools" data-icon="tools" title="Opciones (O)" aria-label="Opciones"></button>
+            <button data-key="info" data-icon="info" title="Info" aria-label="Info"></button>
+          </div>
+          <div class="hint">FLECHAS · ENTER · ESC</div>
+        </section>
+
+        <div class="card shortcuts">
+          <h2>Atajos de teclado</h2>
+          <div class="keys">
+            <span><kbd data-icon="left"></kbd><kbd data-icon="up"></kbd><kbd data-icon="right"></kbd><kbd data-icon="down"></kbd></span><span>navegar</span>
+            <span><kbd>Enter</kbd></span><span>OK</span>
+            <span><kbd>Esc</kbd><kbd>Backspace</kbd></span><span>atrás</span>
+            <span><kbd>H</kbd></span><span>inicio</span>
+            <span><kbd>+</kbd><kbd>-</kbd><kbd>M</kbd></span><span>volumen / silencio</span>
+            <span><kbd>Espacio</kbd><kbd>,</kbd><kbd>.</kbd></span><span>play-pausa / retroceder / adelantar</span>
+            <span><kbd>P</kbd></span><span>encender / apagar</span>
+            <span><kbd>T</kbd><kbd>Y</kbd></span><span>escribir texto / buscar en YouTube</span>
+            <span><kbd>X</kbd><kbd>O</kbd></span><span>salir / opciones</span>
+          </div>
+        </div>
+        </div>
+
+        <section class="side">
+          <div class="card">
+            <h2>Pantalla</h2>
+            <div class="screen" id="screen">
+              <canvas id="static" width="160" height="90" aria-hidden="true"></canvas>
+              <div class="osd">
+                <div class="osd-top"><span id="osdChannel">SIN SEÑAL</span><span id="osdKey"></span></div>
+                <div class="osd-mid" id="osdName"></div>
+                <div class="osd-bottom" id="osdVol" hidden>
+                  <span id="osdVolLabel">VOL</span><span class="bar" id="volBar"></span><span id="volNum">--</span>
+                </div>
+              </div>
+            </div>
+            <label class="vol-row" for="volume">VOLUMEN
+              <input type="range" id="volume" min="0" max="100" step="1" value="0" disabled>
+            </label>
+          </div>
+
+          <div class="card" id="loginCard" hidden>
+            <h2>Acceso</h2>
+            <p class="msg">Este control está protegido. Escribí la contraseña de acceso.</p>
+            <div class="inline">
+              <input id="token" type="password" placeholder="Contraseña" autocomplete="current-password">
+              <button class="primary" id="login">Entrar</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Tele</h2>
+            <div class="status">
+              <span class="dot none" id="dot"></span>
+              <div><b id="tvName">Sin tele conectada</b><small id="tvDetail">Encendé la tele y conectala</small></div>
+            </div>
+            <div class="inline">
+              <input id="host" placeholder="IP de la tele (ej. 192.168.1.50)" autocomplete="off" inputmode="decimal">
+              <button class="primary" id="connect">Conectar</button>
+              <button id="discover">Buscar</button>
+            </div>
+            <div class="found" id="found"></div>
+            <div class="msg" id="msg" role="status"></div>
+            <details>
+              <summary>La tele no conecta</summary>
+              <ol>
+                <li>La primera vez la tele pregunta si permitís este control: elegí <i>Permitir</i>.</li>
+                <li>Si lo rechazaste: Ajustes → General → Administrador de dispositivos externos → Administrador de conexión de dispositivos → Lista de dispositivos.</li>
+                <li>Para prenderla desde acá: Ajustes → General → Red → Configuración de experto → <i>Encender con dispositivo móvil</i>.</li>
+              </ol>
+              <button id="forget" class="danger">Olvidar esta tele</button>
+            </details>
+          </div>
+
+          <div class="card">
+            <h2>Escribir en la tele</h2>
+            <div class="inline">
+              <input id="text" placeholder="Con un teclado abierto en la tele (T)" autocomplete="off">
+              <button id="sendText">Enviar</button>
+            </div>
+            <div class="inline">
+              <input id="yt" placeholder="Buscar en YouTube o pegar un link (Y)" autocomplete="off">
+              <button id="sendYt">YouTube</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Apps <button id="loadApps" class="mini">Cargar</button></h2>
+            <div class="apps" id="apps"><span class="hint left">Conectá la tele y tocá Cargar.</span></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <footer class="cabinet">
+    <div class="grille" aria-hidden="true"></div>
+    <div class="plate">
+      <span class="standby" id="standby"></span>
+      <span class="brand">TV·REMOTE <small id="version"></small></span>
+    </div>
+    <a class="signature" href="https://gastongenaud.com" target="_blank" rel="noopener">hecho por Gaston Genaud · gastongenaud.com</a>
+    <div class="knobs" aria-hidden="true"><span></span><span></span></div>
+  </footer>
+</div>
+<script src="static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+services:
+  tv-remote:
+    build: .
+    image: tv-remote:latest
+    container_name: tv-remote
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data          # IP, token y huella del certificado de la tele
+    ports:
+      # Solo en loopback: el acceso desde afuera pasa por un proxy (tailscale serve, nginx...).
+      - "127.0.0.1:${TV_REMOTE_PUBLISH_PORT:-8765}:8765"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
