@@ -1,77 +1,58 @@
 #!/usr/bin/env python3
-"""Control remoto web para Android TV vía ADB por red. Solo stdlib."""
+"""Control remoto web para teles Samsung (Tizen) por red. Solo stdlib."""
 import argparse
+import base64
 import concurrent.futures as cf
 import json
 import os
-import re
-import shlex
-import shutil
 import socket
-import subprocess
+import ssl
+import struct
 import threading
+import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 CONFIG = Path.home() / ".config" / "tv-remote" / "config.json"
+CLIENT_NAME = "Control PC"
 
 KEYS = {
-    "up": 19, "down": 20, "left": 21, "right": 22, "ok": 23,
-    "back": 4, "home": 3, "menu": 82, "search": 84, "settings": 176,
-    "vol_up": 24, "vol_down": 25, "mute": 164,
-    "power": 26, "wake": 224, "sleep": 223, "input": 178,
-    "play_pause": 85, "stop": 86, "next": 87, "prev": 88, "rewind": 89, "ff": 90,
-    "ch_up": 166, "ch_down": 167, "info": 165, "guide": 172,
-    "del": 67, "enter": 66,
+    "up": "KEY_UP", "down": "KEY_DOWN", "left": "KEY_LEFT", "right": "KEY_RIGHT", "ok": "KEY_ENTER",
+    "back": "KEY_RETURN", "home": "KEY_HOME", "exit": "KEY_EXIT", "menu": "KEY_MENU", "tools": "KEY_TOOLS",
+    "vol_up": "KEY_VOLUP", "vol_down": "KEY_VOLDOWN", "mute": "KEY_MUTE",
+    "power": "KEY_POWER", "input": "KEY_SOURCE", "info": "KEY_INFO", "guide": "KEY_GUIDE",
+    "ch_up": "KEY_CHUP", "ch_down": "KEY_CHDOWN",
+    "play": "KEY_PLAY", "pause": "KEY_PAUSE", "stop": "KEY_STOP", "rewind": "KEY_REWIND", "ff": "KEY_FF",
+    **{str(n): f"KEY_{n}" for n in range(10)},
 }
 
+# appIds de Samsung Tizen (se filtran por los que están instalados)
 KNOWN_APPS = {
-    "com.google.android.youtube.tv": "YouTube",
-    "com.google.android.youtube.tvmusic": "YouTube Music",
-    "com.netflix.ninja": "Netflix",
-    "com.amazon.amazonvideo.livingroom": "Prime Video",
-    "com.disney.disneyplus": "Disney+",
-    "com.wbd.stream": "Max",
-    "com.hbo.hbonow": "HBO Max",
-    "com.spotify.tv.android": "Spotify",
-    "com.plexapp.android": "Plex",
-    "org.xbmc.kodi": "Kodi",
-    "com.google.android.apps.tv.launcherx": "Google TV",
-    "com.google.android.tvlauncher": "Inicio",
-    "com.android.vending": "Play Store",
-    "com.google.android.play.games": "Play Games",
-    "com.android.tv.settings": "Ajustes",
-    "com.twitch.android.app": "Twitch",
-    "tv.pluto.android": "Pluto TV",
-    "com.star.plus": "Star+",
-    "com.paramount.android.pplus": "Paramount+",
-    "com.apple.atve.androidtv.appletv": "Apple TV",
-    "ar.tvpublica.cont.ar": "Cont.ar",
-    "com.flow.tv": "Flow",
-    "com.cablevision.flow": "Flow",
-    "com.directv.dtvlatam": "DGO",
-    "com.mercadolibre.play": "Mercado Play",
-    "com.google.android.youtube.tvkids": "YouTube Kids",
+    "111299001912": "YouTube",
+    "3201907018807": "Netflix",
+    "3201910019365": "Prime Video",
+    "3201901017640": "Disney+",
+    "3201601007230": "Max",
+    "3201606009684": "Spotify",
+    "3201807016597": "Apple TV",
+    "3201512006963": "Plex",
+    "3201908019041": "Apple Music",
+    "3201710015037": "Google Play Movies",
+    "3202203026841": "Paramount+",
+    "3201911019505": "Pluto TV",
+    "3201909019175": "Mercado Play",
+    "3201710015016": "Twitch",
+    "3202011022131": "Star+",
+    "3201812017479": "Crunchyroll",
+    "3201505002690": "Kodi",
+    "org.tizen.browser": "Internet",
+    "3201907018784": "Facebook Watch",
+    "11101200001": "Netflix (legacy)",
+    "111477001142": "Universal Guide",
 }
-
-
-def find_adb():
-    for c in (os.environ.get("ADB"), shutil.which("adb"),
-              str(Path.home() / "Library/Android/sdk/platform-tools/adb")):
-        if c and Path(c).exists():
-            return c
-    raise SystemExit("No encontré adb. Instalalo: brew install android-platform-tools")
-
-
-ADB = find_adb()
-
-
-def adb(*args, timeout=10, binary=False):
-    r = subprocess.run([ADB, *args], capture_output=True, timeout=timeout)
-    out = r.stdout if binary else r.stdout.decode(errors="replace").strip()
-    err = r.stderr.decode(errors="replace").strip()
-    return r.returncode, out, err
 
 
 def load_config():
@@ -84,11 +65,7 @@ def load_config():
 def save_config(cfg):
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
     CONFIG.write_text(json.dumps(cfg, indent=2))
-
-
-def normalize(host):
-    host = host.strip()
-    return host if ":" in host else f"{host}:5555"
+    CONFIG.chmod(0o600)
 
 
 def local_ip():
@@ -100,164 +77,298 @@ def local_ip():
         s.close()
 
 
-class TV:
-    """Una conexión ADB con un shell persistente para mandar teclas rápido."""
+def http_json(url, method="GET", timeout=3):
+    req = urllib.request.Request(url, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        body = r.read()
+        return json.loads(body) if body else {}
 
+
+class WebSocket:
+    """Cliente WebSocket mínimo (texto, sin fragmentación) sobre TLS sin verificar: la tele usa certificado propio."""
+
+    def __init__(self, host, port, path, timeout=10):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        raw = socket.create_connection((host, port), timeout=timeout)
+        self.sock = ctx.wrap_socket(raw, server_hostname=host)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((
+            f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        resp = b""
+        while b"\r\n\r\n" not in resp:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("La tele cerró la conexión en el handshake")
+            resp += chunk
+        head, self.buf = resp.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise ConnectionError(head.split(b"\r\n")[0].decode(errors="replace"))
+        self.sock.settimeout(None)
+        self.wlock = threading.Lock()
+
+    def _frame(self, opcode, data):
+        hdr = bytearray([0x80 | opcode])
+        n = len(data)
+        if n < 126:
+            hdr.append(0x80 | n)
+        elif n < 65536:
+            hdr += bytes([0x80 | 126]) + struct.pack(">H", n)
+        else:
+            hdr += bytes([0x80 | 127]) + struct.pack(">Q", n)
+        mask = os.urandom(4)
+        with self.wlock:
+            self.sock.sendall(bytes(hdr) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def send(self, obj):
+        self._frame(0x1, json.dumps(obj).encode())
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ConnectionError("conexión cerrada")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def recv(self):
+        parts = b""
+        while True:
+            b1, b2 = self._read(2)
+            op, n = b1 & 0x0F, b2 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            mask = self._read(4) if b2 & 0x80 else None
+            data = self._read(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if op == 0x8:
+                raise ConnectionError("la tele cerró la conexión")
+            if op == 0x9:
+                self._frame(0xA, data)
+                continue
+            if op == 0xA:
+                continue
+            parts += data
+            if b1 & 0x80:
+                return json.loads(parts.decode(errors="replace"))
+
+    def close(self):
+        try:
+            self._frame(0x8, b"")
+            self.sock.close()
+        except Exception:
+            pass
+
+
+class SamsungTV:
     def __init__(self):
-        self.serial = load_config().get("serial")
-        self.shell = None
+        cfg = load_config()
+        self.host = cfg.get("host")
+        self.token = cfg.get("token")
+        self.mac = cfg.get("mac")
+        self.ws = None
+        self.state = "none"  # none | connecting | connected | denied | offline
         self.lock = threading.Lock()
+        self.waiters = {}
+        self.playing = False
 
     # --- conexión ---
-    def devices(self):
-        _, out, _ = adb("devices")
-        res = {}
-        for line in out.splitlines()[1:]:
-            parts = line.split()
-            if len(parts) >= 2:
-                res[parts[0]] = parts[1]
-        return res
-
-    def state(self):
-        if not self.serial:
-            return "none"
-        return self.devices().get(self.serial, "offline")
-
-    def connect(self, host):
-        serial = normalize(host)
-        code, out, err = adb("connect", serial, timeout=15)
-        msg = out or err
-        ok = "connected to" in msg
-        if ok:
-            self.serial = serial
-            self._close_shell()
-            cfg = load_config()
-            cfg["serial"] = serial
-            save_config(cfg)
-        return {"ok": ok, "message": msg, "state": self.devices().get(serial, "offline")}
-
-    def pair(self, host, code):
-        rc, out, err = adb("pair", host.strip(), code.strip(), timeout=20)
-        msg = out or err
-        return {"ok": "Successfully paired" in msg, "message": msg}
-
-    def disconnect(self):
-        if self.serial:
-            adb("disconnect", self.serial)
-        self._close_shell()
-        return {"ok": True}
-
-    # --- comandos ---
-    def _close_shell(self):
-        if self.shell:
+    def connect(self, host=None, wait=30):
+        with self.lock:
+            if host and host != self.host:
+                self.host, self.token = host.strip(), None
+            if not self.host:
+                raise RuntimeError("Falta la IP de la tele")
+            self._close()
             try:
-                self.shell.kill()
+                info = http_json(f"http://{self.host}:8001/api/v2/")["device"]
+                self.mac = info.get("wifiMac") or self.mac
             except Exception:
                 pass
-        self.shell = None
+            name = base64.b64encode(CLIENT_NAME.encode()).decode()
+            path = f"/api/v2/channels/samsung.remote.control?name={quote(name)}"
+            if self.token:
+                path += f"&token={self.token}"
+            self.state = "connecting"
+            try:
+                ws = WebSocket(self.host, 8002, path)
+            except OSError as e:
+                self.state = "offline"
+                return {"ok": False, "message": f"No pude abrir la conexión: {e}"}
+            # La primera vez la tele muestra "Permitir"; esperamos la respuesta.
+            ws.sock.settimeout(wait)
+            try:
+                msg = ws.recv()
+            except Exception:
+                ws.close()
+                self.state = "offline"
+                return {"ok": False, "message": "La tele no respondió (¿aceptaste el permiso?)"}
+            ws.sock.settimeout(None)
+            event = msg.get("event")
+            if event != "ms.channel.connect":
+                ws.close()
+                self.state = "denied" if event == "ms.channel.unauthorized" else "offline"
+                return {"ok": False, "message": "La tele rechazó la conexión. Revisá Ajustes → General → "
+                                                "Administrador de dispositivos externos → Administrador de conexión."}
+            self.token = msg.get("data", {}).get("token") or self.token
+            self.ws = ws
+            self.state = "connected"
+            save_config({"host": self.host, "token": self.token, "mac": self.mac})
+            threading.Thread(target=self._reader, args=(ws,), daemon=True).start()
+            return {"ok": True, "message": f"Conectado a {self.host}"}
 
-    def _ensure_shell(self):
-        if self.shell and self.shell.poll() is None:
-            return
-        self.shell = subprocess.Popen(
-            [ADB, "-s", self.serial, "shell"],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+    def _reader(self, ws):
+        try:
+            while True:
+                msg = ws.recv()
+                ev = msg.get("event")
+                if ev in self.waiters:
+                    self.waiters.pop(ev).set_result(msg)
+        except Exception:
+            if self.ws is ws:
+                self.ws = None
+                self.state = "offline"
 
-    def send(self, cmd):
-        """Manda un comando al shell persistente (fire-and-forget, baja latencia)."""
-        if self.state() != "device":
-            raise RuntimeError("La tele no está conectada")
+    def _close(self):
+        if self.ws:
+            self.ws.close()
+        self.ws = None
+
+    def disconnect(self):
         with self.lock:
-            for attempt in (1, 2):
-                self._ensure_shell()
-                try:
-                    self.shell.stdin.write((cmd + "\n").encode())
-                    self.shell.stdin.flush()
-                    return
-                except (BrokenPipeError, OSError):
-                    self._close_shell()
-                    if attempt == 2:
-                        raise
+            self._close()
+            self.state = "none"
+        return {"ok": True}
 
-    def run(self, cmd, timeout=10, binary=False):
-        if self.state() != "device":
-            raise RuntimeError("La tele no está conectada")
-        return adb("-s", self.serial, *cmd, timeout=timeout, binary=binary)
+    def _send(self, obj):
+        for attempt in (1, 2):
+            if not self.ws and self.host and self.token:
+                self.connect(wait=5)
+            if not self.ws:
+                raise RuntimeError("La tele no está conectada")
+            try:
+                self.ws.send(obj)
+                return
+            except OSError:
+                self.ws = None
+                if attempt == 2:
+                    raise
+
+    # --- comandos ---
+    def _remote(self, cmd, data, kind="SendRemoteKey"):
+        self._send({"method": "ms.remote.control", "params": {
+            "Cmd": cmd, "DataOfCmd": data, "Option": "false", "TypeOfRemote": kind}})
 
     def key(self, name, long=False):
-        code = KEYS.get(name)
-        if code is None:
-            if not str(name).isdigit():
-                raise ValueError(f"Tecla desconocida: {name}")
-            code = int(name)
-        self.send(f"input keyevent {'--longpress ' if long else ''}{code}")
+        if name == "play_pause":
+            self.playing = not self.playing
+            name = "play" if self.playing else "pause"
+        if name == "power" and not self.reachable():
+            return self.wake()
+        code = KEYS.get(name) or (name if str(name).startswith("KEY_") else None)
+        if not code:
+            raise ValueError(f"Tecla desconocida: {name}")
+        if long:
+            self._remote("Press", code)
+            time.sleep(1.2)
+            self._remote("Release", code)
+        else:
+            self._remote("Click", code)
+        return {"ok": True}
 
     def text(self, text):
-        # input text no soporta espacios literales: van como %s
-        safe = text.replace("%", r"\%").replace(" ", "%s")
-        self.send(f"input text {shlex.quote(safe)}")
+        self._remote(base64.b64encode(text.encode()).decode(), "base64", "SendInputString")
+        self._remote("", "", "SendInputEnd")
+        return {"ok": True}
+
+    def reachable(self):
+        try:
+            return http_json(f"http://{self.host}:8001/api/v2/", timeout=1.5)["device"].get("PowerState") == "on"
+        except Exception:
+            return False
+
+    def wake(self):
+        if not self.mac:
+            raise RuntimeError("No conozco la MAC de la tele para encenderla")
+        mac = bytes.fromhex(self.mac.replace(":", ""))
+        packet = b"\xff" * 6 + mac * 16
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            bcast = ".".join(local_ip().split(".")[:3]) + ".255"
+            for _ in range(3):
+                for target in (bcast, "255.255.255.255"):
+                    s.sendto(packet, (target, 9))
+        return {"ok": True, "message": "Mandé Wake-on-LAN. Requiere 'Encender con dispositivo móvil' activado en la tele."}
 
     def info(self):
-        _, model, _ = self.run(["shell", "getprop", "ro.product.model"])
-        _, name, _ = self.run(["shell", "settings", "get", "global", "device_name"])
-        _, power, _ = self.run(["shell", "dumpsys power | grep -m1 mWakefulness="])
-        _, focus, _ = self.run(["shell", "dumpsys window | grep -m1 mCurrentFocus"])
-        m = re.search(r"\{\S+ \S+ ([\w.]+)/", focus)
-        pkg = m.group(1) if m else ""
-        return {
-            "model": model, "name": name if name != "null" else model,
-            "awake": "Awake" in power,
-            "app": KNOWN_APPS.get(pkg, pkg),
-        }
+        try:
+            d = http_json(f"http://{self.host}:8001/api/v2/", timeout=2)["device"]
+        except Exception:
+            return {"power": "off"}
+        return {"name": d.get("name"), "model": d.get("modelName"), "power": d.get("PowerState", "on")}
 
     def apps(self):
-        _, out, _ = self.run(["shell",
-                              "cmd package query-activities --brief -a android.intent.action.MAIN "
-                              "-c android.intent.category.LEANBACK_LAUNCHER"], timeout=15)
-        pkgs = sorted({l.strip().split("/")[0] for l in out.splitlines() if "/" in l})
-        if not pkgs:
-            _, out, _ = self.run(["shell", "pm list packages -3"])
-            pkgs = sorted(l.replace("package:", "").strip() for l in out.splitlines() if l.strip())
-        apps = [{"pkg": p, "name": KNOWN_APPS.get(p, p.split(".")[-1].capitalize())} for p in pkgs]
-        apps.sort(key=lambda a: (a["pkg"] not in KNOWN_APPS, a["name"].lower()))
+        found = {}
+        # 1) La tele puede listar sus apps instaladas por el canal (no todas las versiones lo hacen).
+        try:
+            fut = cf.Future()
+            self.waiters["ed.installedApp.get"] = fut
+            self._send({"method": "ms.channel.emit", "params": {"event": "ed.installedApp.get", "to": "host"}})
+            for a in fut.result(timeout=4).get("data", {}).get("data", []):
+                found[a["appId"]] = a.get("name") or a["appId"]
+        except Exception:
+            self.waiters.pop("ed.installedApp.get", None)
+
+        # 2) Sumamos las conocidas que respondan como instaladas.
+        def probe(app_id):
+            try:
+                http_json(f"http://{self.host}:8001/api/v2/applications/{app_id}", timeout=3)
+                return app_id
+            except Exception:
+                return None
+
+        with cf.ThreadPoolExecutor(16) as ex:
+            for app_id in ex.map(probe, [a for a in KNOWN_APPS if a not in found]):
+                if app_id:
+                    found[app_id] = KNOWN_APPS[app_id]
+        apps = [{"id": k, "name": KNOWN_APPS.get(k, v)} for k, v in found.items()]
+        apps.sort(key=lambda a: (a["id"] not in KNOWN_APPS, a["name"].lower()))
         return apps
 
-    def launch(self, pkg):
-        if not re.fullmatch(r"[\w.]+", pkg):
-            raise ValueError("Paquete inválido")
-        self.send(f"monkey -p {pkg} -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1 "
-                  f"|| monkey -p {pkg} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1")
-
-    def screenshot(self):
-        _, png, _ = self.run(["exec-out", "screencap", "-p"], timeout=15, binary=True)
-        return png
+    def launch(self, app_id):
+        if not app_id.replace(".", "").isalnum():
+            raise ValueError("appId inválido")
+        try:
+            http_json(f"http://{self.host}:8001/api/v2/applications/{app_id}", method="POST", timeout=4)
+        except Exception:
+            self._send({"method": "ms.channel.emit", "params": {
+                "event": "ed.apps.launch", "to": "host",
+                "data": {"appId": app_id, "action_type": "DEEP_LINK"}}})
+        return {"ok": True}
 
 
 def discover():
-    """Escanea la /24 local buscando ADB por red (5555) y el protocolo de Android TV Remote (6466)."""
+    """Busca teles Samsung en la /24 local (API REST en el puerto 8001)."""
     base = ".".join(local_ip().split(".")[:3])
 
-    def probe(args):
-        host, port = args
-        with socket.socket() as s:
-            s.settimeout(0.8)
-            try:
-                s.connect((host, port))
-                return host, port
-            except OSError:
-                return None
+    def probe(host):
+        try:
+            d = http_json(f"http://{host}:8001/api/v2/", timeout=1.2)["device"]
+            return {"host": host, "name": d.get("name"), "model": d.get("modelName")}
+        except Exception:
+            return None
 
-    found = {}
-    jobs = [(f"{base}.{i}", p) for i in range(1, 255) for p in (5555, 6466)]
     with cf.ThreadPoolExecutor(128) as ex:
-        for r in ex.map(probe, jobs):
-            if r:
-                found.setdefault(r[0], []).append(r[1])
-    return [{"host": h, "adb": 5555 in p, "remote_v2": 6466 in p} for h, p in sorted(found.items())]
+        return [r for r in ex.map(probe, [f"{base}.{i}" for i in range(1, 255)]) if r]
 
 
-tv = TV()
+tv = SamsungTV()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -286,21 +397,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             elif self.path == "/api/status":
-                st = tv.state()
-                data = {"serial": tv.serial, "state": st}
-                if st == "device":
+                data = {"host": tv.host, "state": tv.state}
+                if tv.host:
                     data.update(tv.info())
                 self._json(data)
             elif self.path == "/api/apps":
                 self._json(tv.apps())
-            elif self.path.startswith("/api/screen.png"):
-                png = tv.screenshot()
-                self.send_response(200)
-                self.send_header("Content-Type", "image/png")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(png)))
-                self.end_headers()
-                self.wfile.write(png)
             else:
                 self._json({"error": "not found"}, 404)
         except Exception as e:
@@ -313,13 +415,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             b = self._body()
             routes = {
-                "/api/connect": lambda: tv.connect(b["host"]),
-                "/api/pair": lambda: tv.pair(b["host"], b["code"]),
+                "/api/connect": lambda: tv.connect(b.get("host")),
                 "/api/disconnect": tv.disconnect,
                 "/api/discover": discover,
-                "/api/key": lambda: tv.key(b["key"], b.get("long", False)) or {"ok": True},
-                "/api/text": lambda: tv.text(b["text"]) or {"ok": True},
-                "/api/launch": lambda: tv.launch(b["pkg"]) or {"ok": True},
+                "/api/key": lambda: tv.key(b["key"], b.get("long", False)),
+                "/api/text": lambda: tv.text(b["text"]),
+                "/api/launch": lambda: tv.launch(b["id"]),
+                "/api/wake": tv.wake,
             }
             if self.path not in routes:
                 return self._json({"error": "not found"}, 404)
@@ -329,13 +431,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Control remoto web para Android TV")
+    ap = argparse.ArgumentParser(description="Control remoto web para teles Samsung")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1",
                     help="0.0.0.0 para usarlo desde el celular (cualquiera en la LAN podrá controlar la tele)")
     args = ap.parse_args()
-    if tv.serial:
-        print(f"Reconectando a {tv.serial}...", tv.connect(tv.serial)["message"])
+    if tv.host and tv.token:
+        print(f"Reconectando a {tv.host}...", tv.connect(wait=5)["message"])
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"Control remoto en http://localhost:{args.port}")
     try:
