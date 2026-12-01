@@ -6,6 +6,7 @@ import collections
 import concurrent.futures as cf
 import json
 import os
+import re
 import socket
 import ssl
 import struct
@@ -14,7 +15,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 HERE = Path(__file__).resolve().parent
 CONFIG = Path.home() / ".config" / "tv-remote" / "config.json"
@@ -367,6 +368,21 @@ class SamsungTV:
         return {"ok": True}
 
 
+    def youtube(self, query):
+        """Abre YouTube con una búsqueda, o reproduce un video si es un link (DIAL, puerto 8080)."""
+        query = query.strip()
+        if not query:
+            raise ValueError("Falta la búsqueda")
+        m = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/live/)([\w-]{11})", query)
+        params = {"v": m.group(1)} if m else {"launch": "voice", "va": "search", "vq": query}
+        req = urllib.request.Request(
+            f"http://{self.host}:8080/ws/apps/YouTube", data=urlencode(params).encode(), method="POST",
+            # Sin Origin la tele responde 403.
+            headers={"Content-Type": "text/plain; charset=utf-8", "Origin": "https://www.youtube.com"})
+        with urllib.request.urlopen(req, timeout=8):
+            pass
+        return {"ok": True, "mode": "video" if m else "search"}
+
 def discover():
     """Busca teles Samsung en la /24 local (API REST en el puerto 8001)."""
     base = ".".join(local_ip().split(".")[:3])
@@ -437,6 +453,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/key": lambda: tv.key(b["key"], b.get("long", False)),
                 "/api/text": lambda: tv.text(b["text"]),
                 "/api/launch": lambda: tv.launch(b["id"]),
+                "/api/youtube": lambda: tv.youtube(b["query"]),
                 "/api/wake": tv.wake,
             }
             if self.path not in routes:

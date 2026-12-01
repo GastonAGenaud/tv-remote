@@ -145,7 +145,11 @@
       <div class="inline" style="margin-top:0">
         <input id="text" placeholder="Con un buscador abierto en la tele (T)" autocomplete="off">
         <button id="sendText">Enviar</button>
+        <div class="inline">
+        <input id="yt" placeholder="Buscar en YouTube o pegar un link (Y)" autocomplete="off">
+        <button id="sendYt">YouTube</button>
       </div>
+    </div>
     </div>
 
     <div class="card">
@@ -164,7 +168,8 @@
         <span><kbd>+</kbd> <kbd>−</kbd> <kbd>M</kbd></span><span>volumen / silencio</span>
         <span><kbd>Espacio</kbd> <kbd>,</kbd> <kbd>.</kbd></span><span>play-pausa / retroceder / adelantar</span>
         <span><kbd>P</kbd></span><span>encender / apagar</span>
-        <span><kbd>T</kbd> <kbd>X</kbd> <kbd>O</kbd></span><span>escribir texto / salir / opciones</span>
+        <span><kbd>T</kbd> <kbd>Y</kbd></span><span>escribir texto / buscar en YouTube</span>
+        <span><kbd>X</kbd> <kbd>O</kbd></span><span>salir / opciones</span>
       </div>
     </div>
   </section>
@@ -210,6 +215,7 @@ document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (k === "t") { e.preventDefault(); $("text").focus(); return; }
+  if (k === "y") { e.preventDefault(); $("yt").focus(); return; }
   const key = KEYMAP[k];
   if (!key) return;
   e.preventDefault();
@@ -265,6 +271,17 @@ $("sendText").onclick = async () => {
 $("text").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("sendText").click();
   if (e.key === "Escape") $("text").blur();
+});
+
+$("sendYt").onclick = async () => {
+  const query = $("yt").value.trim();
+  if (!query) return;
+  try { const r = await api("/api/youtube", { query }); say(r.mode === "video" ? "Reproduciendo en YouTube." : `Buscando "${query}" en YouTube.`); $("yt").value = ""; }
+  catch (e) { say(e.message, true); }
+};
+$("yt").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("sendYt").click();
+  if (e.key === "Escape") $("yt").blur();
 });
 
 $("loadApps").onclick = async () => {
