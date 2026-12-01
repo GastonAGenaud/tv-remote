@@ -83,6 +83,12 @@ body {
   box-shadow: inset 0 0 46px 6px rgba(0, 0, 0, .55);
   animation: flicker 5s steps(1) infinite;
 }
+/* haz de barrido que recorre el tubo */
+.beam {
+  position: absolute; left: 0; right: 0; top: -22%; height: 18%; z-index: 39; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, rgba(57, 255, 20, .04) 40%, rgba(255, 255, 255, .055) 50%, rgba(57, 255, 20, .04) 60%, transparent);
+  animation: beam 8s linear infinite;
+}
 .content {
   padding: calc(var(--by) + clamp(12px, 2vw, 22px)) calc(var(--bx) + clamp(12px, 2.2vw, 26px));
   transform-origin: center;
@@ -102,14 +108,42 @@ body {
   82% { opacity: .96; }
 }
 @keyframes blink { 50% { opacity: .25; } }
+@keyframes beam { to { transform: translateY(720%); } }
+@keyframes boot {
+  0%   { opacity: .12; transform: translateY(8px); filter: brightness(3) saturate(.2); }
+  60%  { opacity: 1; filter: brightness(1.6); }
+  100% { opacity: 1; transform: none; filter: none; }
+}
+@keyframes roll {
+  0%   { transform: translateY(-70%) skewX(10deg); opacity: .15; filter: blur(1px) brightness(2); }
+  35%  { transform: translateY(30%) skewX(-5deg); opacity: .6; }
+  65%  { transform: translateY(-8%) skewX(2deg); opacity: .9; }
+  100% { transform: none; opacity: 1; filter: none; }
+}
+@keyframes snow { 0% { opacity: .9; } 100% { opacity: 0; } }
+@keyframes crt-off {
+  0%   { transform: scale(1, 1); filter: brightness(1); }
+  55%  { transform: scale(1, .012); filter: brightness(6); }
+  100% { transform: scale(0, .012); filter: brightness(10); }
+}
+@keyframes pop {
+  0%   { transform: scale(1.7); opacity: 0; }
+  40%  { transform: scale(.92); opacity: 1; }
+  100% { transform: none; }
+}
+@keyframes glow { 50% { text-shadow: 0 0 14px rgba(57, 255, 20, .9), 2px 0 0 rgba(255, 0, 70, .35), -2px 0 0 rgba(0, 190, 255, .35), 3px 3px 0 #0b3d12; } }
 @keyframes cursor { 50% { box-shadow: inset 0 0 0 2px var(--input-line); } }
 
 /* ---------- cabecera ---------- */
 .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
-h1 { margin: 0; font: 400 clamp(16px, 3.4vw, 26px)/1.2 var(--pixel); color: var(--neon); text-shadow: 0 0 8px rgba(57, 255, 20, .6), 3px 3px 0 #0b3d12; letter-spacing: 2px; }
+h1 { margin: 0; font: 400 clamp(16px, 3.4vw, 26px)/1.2 var(--pixel); color: var(--neon); letter-spacing: 2px;
+  text-shadow: 0 0 8px rgba(57, 255, 20, .6), 1px 0 0 rgba(255, 0, 70, .3), -1px 0 0 rgba(0, 190, 255, .3), 3px 3px 0 #0b3d12;
+  animation: glow 4s ease-in-out infinite; }
+.cursor { display: inline-block; width: .55em; height: .95em; margin-left: 8px; vertical-align: -1px; background: var(--neon); box-shadow: 0 0 8px rgba(57, 255, 20, .7); animation: blink 1s steps(1) infinite; }
 h1 span { color: var(--amber); }
-.tagline { margin: 0; font: 400 9px/1.6 var(--pixel); color: var(--muted); }
-#clock { color: var(--fg); margin-left: 8px; }
+.tagline { margin: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font: 400 9px/1.6 var(--pixel); color: var(--muted); }
+#sfx[aria-pressed="false"] { color: var(--muted); }
+#clock { color: var(--fg); }
 
 main { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 22px; align-items: start; }
 @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
@@ -133,7 +167,7 @@ button {
   touch-action: manipulation;
   user-select: none;
 }
-button:hover { border-color: var(--neon); }
+button:hover { border-color: var(--neon); filter: brightness(1.18); }
 button:focus-visible { outline: 2px solid var(--neon); outline-offset: 2px; }
 button:active, button.flash {
   transform: translateY(2px);
@@ -184,6 +218,7 @@ button svg { width: 18px; height: 18px; display: block; fill: currentColor; shap
 
 /* ---------- paneles ---------- */
 .side { display: grid; gap: 16px; min-width: 0; }
+.remote, .card { animation: boot .5s steps(7) both; animation-delay: calc(.85s + var(--i, 0) * .08s); }
 .card { background: var(--panel); border: 2px solid var(--line); padding: 14px; box-shadow: 4px 4px 0 rgba(0, 0, 0, .6); min-width: 0; }
 
 .status { display: flex; align-items: center; gap: 12px; }
@@ -246,6 +281,11 @@ details i { color: var(--fg); font-style: normal; }
 }
 .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; opacity: .85; }
 .screen.on canvas { display: none; }
+/* sintonía: nieve breve y la imagen entra rodando */
+.screen.tune canvas { display: block; animation: snow .55s steps(6) both; }
+.screen.tune .osd { animation: roll .55s steps(9) both; }
+.screen.off .osd { animation: crt-off .42s cubic-bezier(.4, 0, 1, 1) both; }
+#osdKey.pop { animation: pop .18s steps(4) both; }
 .screen.on { background: radial-gradient(ellipse at center, #0d2a18 0%, #030a06 80%); }
 .osd { position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr auto; padding: 11% 9%; pointer-events: none; }
 .osd-top { display: flex; justify-content: space-between; gap: 8px; font: 400 clamp(8px, 1.6vw, 12px)/1.4 var(--pixel); color: var(--neon); text-shadow: 0 0 8px rgba(57, 255, 20, .8), 2px 2px 0 #000; }
@@ -254,7 +294,7 @@ details i { color: var(--fg); font-style: normal; }
 .osd-mid { align-self: center; text-align: center; font: 400 clamp(10px, 2.2vw, 18px)/1.6 var(--pixel); color: var(--fg); text-shadow: 0 0 10px rgba(57, 255, 20, .6), 2px 2px 0 #000; overflow-wrap: anywhere; }
 .osd-bottom { display: flex; align-items: center; gap: 8px; font: 400 clamp(8px, 1.5vw, 11px)/1 var(--pixel); color: var(--neon); text-shadow: 2px 2px 0 #000; }
 .bar { flex: 1; display: grid; grid-template-columns: repeat(20, 1fr); gap: 2px; height: 12px; }
-.bar i { background: #0f3a1c; }
+.bar i { background: #0f3a1c; transition: background .1s steps(2), box-shadow .1s; }
 .bar i.on { background: var(--neon); box-shadow: 0 0 6px rgba(57, 255, 20, .7); }
 .bar.muted i.on { background: var(--red); box-shadow: none; }
 
@@ -290,5 +330,7 @@ kbd {
 .knobs span { width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #5a5145, #1a1713 70%); border: 2px solid #000; }
 
 @media (prefers-reduced-motion: reduce) {
-  .content, .tube::after, .dot, .standby, input.typing, .screen:not(.on) #osdChannel { animation: none !important; }
+  .content, .tube::after, .beam, .dot, .standby, .cursor, h1, .remote, .card, input.typing, .screen .osd, .screen canvas, #osdKey,
+  .screen:not(.on) #osdChannel { animation: none !important; }
+  .beam { display: none; }
 }

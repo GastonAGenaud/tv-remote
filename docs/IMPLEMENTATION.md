@@ -113,6 +113,7 @@ Errores: `400` entrada inválida, `401` falta contraseña, `403` host/origen/usu
 - Los íconos son mapas de 8×8 dibujados como rectángulos SVG (`ICONS` en `app.js`).
 - La curvatura del tubo es un `clip-path: polygon()` con bordes parabólicos (profundidad en `--bx` y `--by`).
 - La estática de la pantalla es un `canvas` de 160×90 escalado con `image-rendering: pixelated`.
+- Los sonidos se sintetizan con Web Audio (`SFX` en `app.js`): osciladores y ruido filtrado, sin archivos de audio. El contexto se crea recién con el primer gesto del usuario, como exige el navegador.
 - Respeta `prefers-reduced-motion`: sin animación de encendido, parpadeo ni estática animada.
 
 ## Agregar otra marca de tele

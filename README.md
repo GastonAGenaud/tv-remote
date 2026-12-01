@@ -17,6 +17,7 @@ no necesita la nube ni dependencias: un archivo Python y una página.
 - **Texto**: escribe en la tele cuando hay un teclado de Samsung abierto.
 - **Encendido**: Wake-on-LAN si la tele lo tiene habilitado.
 - **Teclado de la compu**: flechas, Enter, Esc y atajos de una tecla.
+- **Tele de tubo**: vidrio curvo, scanlines, haz de barrido, nieve sin señal y efectos de sonido 8-bit (se apagan con `S`).
 - **Seguro por defecto**: solo escucha en `localhost`; para exponerlo exige contraseña o identidad de Tailscale.
 
 ## Arranque rápido
@@ -70,6 +71,7 @@ Si `TV_REMOTE_HOST` no es local y no hay contraseña ni usuarios de Tailscale, e
 | `Espacio` `,` `.` | play-pausa / retroceder / adelantar |
 | `P` | encender / apagar |
 | `T` / `Y` | escribir texto / buscar en YouTube |
+| `S` | sonido sí / no |
 
 ## Compatibilidad
 

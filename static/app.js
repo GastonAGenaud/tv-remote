@@ -49,6 +49,81 @@ function icon(name) {
 }
 document.querySelectorAll('[data-icon]').forEach((b) => b.append(icon(b.dataset.icon)));
 
+// ---------- sonido: efectos 8-bit sintetizados (sin archivos de audio) ----------
+const SFX_KEY = 'tv-remote-sfx';
+let sfxOn = localStorage.getItem(SFX_KEY) !== 'off';
+let actx = null;
+// El navegador solo deja arrancar el audio tras un gesto: `gesture` lo crea, el resto solo lo usa si ya existe.
+function audio(gesture) {
+  if (!sfxOn) return null;
+  if (!actx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!gesture || !AC) return null;
+    actx = new AC();
+  }
+  if (actx.state === 'suspended') { if (!gesture) return null; actx.resume(); }
+  return actx;
+}
+function tone(freq, dur, o = {}, gesture = false) {
+  const a = audio(gesture);
+  if (!a) return;
+  const t = a.currentTime + (o.delay || 0);
+  const osc = a.createOscillator();
+  const g = a.createGain();
+  osc.type = o.type || 'square';
+  osc.frequency.setValueAtTime(freq, t);
+  if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t + dur);
+  g.gain.setValueAtTime(o.gain || 0.045, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  osc.connect(g).connect(a.destination);
+  osc.start(t);
+  osc.stop(t + dur + 0.02);
+}
+function hiss(dur, gain = 0.04, gesture = false) {
+  const a = audio(gesture);
+  if (!a) return;
+  const buf = a.createBuffer(1, Math.floor(a.sampleRate * dur), a.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const src = a.createBufferSource();
+  const band = a.createBiquadFilter();
+  const g = a.createGain();
+  src.buffer = buf;
+  band.type = 'bandpass'; band.frequency.value = 3200; band.Q.value = 0.6;
+  g.gain.setValueAtTime(gain, a.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + dur);
+  src.connect(band).connect(g).connect(a.destination);
+  src.start();
+}
+const SFX = {
+  nav: (g) => tone(660, 0.035, {}, g),
+  ok: (g) => { tone(880, 0.05, {}, g); tone(1320, 0.09, { delay: 0.05 }, g); },
+  back: (g) => tone(440, 0.08, { to: 220 }, g),
+  volUp: (g) => tone(990, 0.04, { type: 'triangle', gain: 0.08 }, g),
+  volDown: (g) => tone(700, 0.04, { type: 'triangle', gain: 0.08 }, g),
+  mute: (g) => tone(300, 0.09, { to: 150 }, g),
+  power: (g) => { tone(120, 0.45, { type: 'sawtooth', to: 40, gain: 0.06 }, g); hiss(0.35, 0.05, g); },
+  channel: (g) => { hiss(0.22, 0.05, g); tone(520, 0.05, { delay: 0.16 }, g); },
+  media: (g) => tone(784, 0.05, { type: 'triangle', gain: 0.07 }, g),
+  send: (g) => { tone(523, 0.05, {}, g); tone(659, 0.05, { delay: 0.05 }, g); tone(784, 0.09, { delay: 0.1 }, g); },
+  // encendido de tubo: golpe grave, silbido que sube y nieve
+  tubeOn: (g) => { tone(70, 0.14, { type: 'sine', gain: 0.22 }, g); tone(1800, 0.7, { type: 'sine', to: 14000, gain: 0.01, delay: 0.04 }, g); hiss(0.45, 0.03, g); },
+  tubeOff: (g) => { tone(900, 0.3, { type: 'sine', to: 60, gain: 0.05 }, g); hiss(0.2, 0.03, g); },
+  error: (g) => { tone(150, 0.12, { type: 'sawtooth', gain: 0.06 }, g); tone(110, 0.2, { type: 'sawtooth', gain: 0.06, delay: 0.12 }, g); },
+};
+const KEY_SFX = {
+  up: 'nav', down: 'nav', left: 'nav', right: 'nav', ok: 'ok', back: 'back', exit: 'back', home: 'ok',
+  vol_up: 'volUp', vol_down: 'volDown', mute: 'mute', power: 'power', input: 'channel', ch_up: 'channel', ch_down: 'channel',
+  play_pause: 'media', rewind: 'media', ff: 'media',
+};
+function setSfx(on) {
+  sfxOn = on;
+  localStorage.setItem(SFX_KEY, on ? 'on' : 'off');
+  $('sfx').textContent = on ? 'SFX ON' : 'SFX OFF';
+  $('sfx').setAttribute('aria-pressed', String(on));
+  if (on) SFX.ok(true);
+}
+
 // ---------- API ----------
 let token = localStorage.getItem(TOKEN_KEY) || '';
 async function api(path, body) {
@@ -73,6 +148,7 @@ async function api(path, body) {
 function say(text, err = false) {
   $('msg').textContent = text || '';
   $('msg').className = 'msg' + (err ? ' err' : '');
+  if (err && text) SFX.error();
 }
 
 // ---------- pantalla: estática y OSD ----------
@@ -94,6 +170,16 @@ function drawNoise(ts) {
       const v = Math.random() * 255;
       d[i] = d[i + 1] = d[i + 2] = v;
       d[i + 3] = 255;
+    }
+    // banda brillante que rueda y un par de líneas de arrastre, como una señal sin sincronismo
+    const w = canvas.width;
+    const band = Math.floor((ts / 28) % canvas.height);
+    for (let y = band; y < Math.min(band + 7, canvas.height); y++) {
+      for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; d[i] = d[i + 1] = d[i + 2] = Math.min(255, d[i] + 90); }
+    }
+    for (let n = 0; n < 2; n++) {
+      const y = Math.floor(Math.random() * canvas.height);
+      for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; d[i] = d[i + 1] = d[i + 2] = Math.random() < 0.5 ? 0 : 255; }
     }
     ctx.putImageData(noise, 0, 0);
   }
@@ -117,6 +203,9 @@ function showVolume(level, muted) {
 let osdTimer;
 function osdKey(key) {
   $('osdKey').textContent = KEY_LABELS[key] || '';
+  $('osdKey').classList.remove('pop');
+  void $('osdKey').offsetWidth; // reinicia la animación
+  $('osdKey').classList.add('pop');
   clearTimeout(osdTimer);
   osdTimer = setTimeout(() => { $('osdKey').textContent = ''; }, 1200);
   $('ir').classList.add('on');
@@ -125,8 +214,17 @@ function osdKey(key) {
 
 // ---------- teclas ----------
 let volTimer;
+function tune() {
+  const el = $('screen');
+  el.classList.remove('tune');
+  void el.offsetWidth;
+  el.classList.add('tune');
+  setTimeout(() => el.classList.remove('tune'), 600);
+}
 async function press(key, long = false) {
   osdKey(key);
+  (SFX[KEY_SFX[key]] || SFX.nav)(true);
+  if (KEY_SFX[key] === 'channel') tune();
   try {
     const r = await api('api/key', { key, long });
     if (r.message) say(r.message);
@@ -168,6 +266,7 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (k === 't') { e.preventDefault(); $('text').focus(); return; }
   if (k === 'y') { e.preventDefault(); $('yt').focus(); return; }
+  if (k === 's') { setSfx(!sfxOn); return; }
   const key = KEYMAP[k];
   if (!key) return;
   e.preventDefault();
@@ -181,12 +280,20 @@ const STATE_TEXT = {
   offline: 'Sin conexión con la tele', none: 'Escribí la IP o tocá Buscar',
   cert_changed: 'El certificado de la tele cambió: tocá Olvidar y reconectá',
 };
+let lastApp;
+function signal(now) {
+  if (now === connected) return;
+  const el = $('screen');
+  if (now) { SFX.tubeOn(); tune(); }
+  else if (connected) { SFX.tubeOff(); el.classList.add('off'); setTimeout(() => el.classList.remove('off'), 450); }
+  connected = now;
+}
 async function refresh() {
   let s;
   try {
     s = await api('api/status');
   } catch (e) {
-    connected = false;
+    signal(false);
     $('dot').className = 'dot none';
     $('screen').classList.remove('on');
     $('standby').classList.remove('on');
@@ -198,7 +305,9 @@ async function refresh() {
     return;
   }
   $('loginCard').hidden = true;
-  connected = s.state === 'connected' && s.power === 'on';
+  signal(s.state === 'connected' && s.power === 'on');
+  if (connected && lastApp !== undefined && s.app !== lastApp) tune();
+  lastApp = connected ? s.app : undefined;
   $('dot').className = 'dot ' + (s.state === 'connected' ? 'device' : s.state === 'connecting' ? 'unauthorized' : 'offline');
   if (s.host && !$('host').value && document.activeElement !== $('host')) $('host').value = s.host;
   $('tvName').textContent = s.name || (s.host ? 'Samsung TV' : 'Sin tele conectada');
@@ -224,6 +333,7 @@ $('login').onclick = async () => {
     await api('api/status');
     localStorage.setItem(TOKEN_KEY, token);
     $('token').value = '';
+    SFX.send(true);
     say('Acceso concedido.');
     refresh();
   } catch (e) { say(e.message, true); }
@@ -271,11 +381,13 @@ $('forget').onclick = async () => {
 $('sendText').onclick = async () => {
   const text = $('text').value;
   if (!text) return;
+  SFX.send(true);
   try { await api('api/text', { text }); $('text').value = ''; } catch (e) { say(e.message, true); }
 };
 $('sendYt').onclick = async () => {
   const query = $('yt').value.trim();
   if (!query) return;
+  SFX.send(true);
   try {
     const r = await api('api/youtube', { query });
     say(r.mode === 'video' ? 'Reproduciendo en YouTube.' : `Buscando "${query}" en YouTube.`);
@@ -305,12 +417,18 @@ $('loadApps').onclick = async () => {
     $('apps').replaceChildren(...apps.map((a) => {
       const b = document.createElement('button');
       b.textContent = a.name; b.title = a.id;
-      b.onclick = () => api('api/launch', { id: a.id }).then(() => say(`Abriendo ${a.name}.`)).catch((e) => say(e.message, true));
+      b.onclick = () => { SFX.send(true); tune(); return api('api/launch', { id: a.id }).then(() => say(`Abriendo ${a.name}.`)).catch((e) => say(e.message, true)); };
       return b;
     }));
     if (!apps.length) { hint.textContent = 'La tele no informó apps.'; $('apps').replaceChildren(hint); }
   } catch (e) { hint.textContent = 'No pude cargar las apps.'; say(e.message, true); }
 };
+
+$('sfx').onclick = () => setSfx(!sfxOn);
+$('sfx').textContent = sfxOn ? 'SFX ON' : 'SFX OFF';
+$('sfx').setAttribute('aria-pressed', String(sfxOn));
+// arranque escalonado de las piezas
+document.querySelectorAll('.remote, .card').forEach((el, i) => el.style.setProperty('--i', i));
 
 function tick() {
   $('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
