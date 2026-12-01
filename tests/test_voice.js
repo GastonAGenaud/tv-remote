@@ -1,4 +1,4 @@
-// Tests del intérprete de voz.   node --test tests/
+// Tests del intérprete de voz.   node --test tests/test_voice.js
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

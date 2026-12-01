@@ -117,7 +117,7 @@ que expongan el puerto 8002. Límites conocidos:
 
 ```bash
 python3 -m unittest discover -s tests -v   # server
-node --test tests/                         # intérprete de voz
+node --test tests/test_voice.js            # intérprete de voz
 ```
 
 ## Créditos
