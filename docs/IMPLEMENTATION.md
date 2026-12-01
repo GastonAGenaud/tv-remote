@@ -19,8 +19,10 @@ de la tele. Todo vive en `server.py` y usa solo la biblioteca estándar de Pytho
 | `server.py` | Puente: servidor HTTP, cliente WebSocket, capa de seguridad. |
 | `static/index.html` | Estructura de la interfaz. |
 | `static/style.css` | Estética de tele de tubo (scanlines, fósforo, pixel art). |
-| `static/app.js` | Lógica: teclas, estado, íconos 8×8, estática de pantalla. |
+| `static/app.js` | Lógica: teclas, estado, íconos 8×8, estática de pantalla, sonido, voz. |
+| `static/voice.js` | Intérprete de comandos de voz: frase → acción. Sin DOM. |
 | `tests/test_server.py` | Tests de la capa HTTP con una tele falsa. |
+| `tests/test_voice.js` | Tests del intérprete de voz (Node). |
 
 ## Protocolos de la tele
 
@@ -115,6 +117,18 @@ Errores: `400` entrada inválida, `401` falta contraseña, `403` host/origen/usu
 - La estática de la pantalla es un `canvas` de 160×90 escalado con `image-rendering: pixelated`.
 - Los sonidos se sintetizan con Web Audio (`SFX` en `app.js`): osciladores y ruido filtrado, sin archivos de audio. El contexto se crea recién con el primer gesto del usuario, como exige el navegador.
 - Respeta `prefers-reduced-motion`: sin animación de encendido, parpadeo ni estática animada.
+
+## Voz
+
+1. `SpeechRecognition` del navegador transcribe (`es-AR`, o el idioma del navegador si es español).
+2. `parseVoice(frase, apps)` en `voice.js` normaliza (minúsculas, sin acentos) y devuelve una acción:
+   `{type: "key", key, times}`, `{type: "volume", level}`, `{type: "launch", id}`,
+   `{type: "youtube", query}` o `{type: "text", text}`. Si no entiende, `null`.
+3. `runVoice` en `app.js` la ejecuta con las mismas llamadas a la API que los botones.
+
+El orden de las reglas importa: búsquedas y texto primero, después volumen, apps y por último
+teclas sueltas. Para sumar frases, agregá una entrada a `KEYS` o un alias a `ALIASES` y su caso en
+`tests/test_voice.js`.
 
 ## Agregar otra marca de tele
 

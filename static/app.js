@@ -33,6 +33,7 @@ const ICONS = {
   mute: ['...#....', '..##....', '####.#.#', '####..#.', '####.#.#', '..##....', '...#....', '........'],
   tools: ['........', '#.#####.', '........', '#.#####.', '........', '#.#####.', '........', '........'],
   info: ['...##...', '...##...', '........', '..###...', '...##...', '...##...', '..####..', '........'],
+  mic: ['..####..', '..####..', '..####..', '#.####.#', '#.####.#', '.######.', '...##...', '..####..'],
 };
 const SVG = 'http://www.w3.org/2000/svg';
 function icon(name) {
@@ -47,7 +48,7 @@ function icon(name) {
   }));
   return svg;
 }
-document.querySelectorAll('[data-icon]').forEach((b) => b.append(icon(b.dataset.icon)));
+document.querySelectorAll('[data-icon]').forEach((b) => b.prepend(icon(b.dataset.icon)));
 
 // ---------- sonido: efectos 8-bit sintetizados (sin archivos de audio) ----------
 const SFX_KEY = 'tv-remote-sfx';
@@ -109,6 +110,7 @@ const SFX = {
   // encendido de tubo: golpe grave, silbido que sube y nieve
   tubeOn: (g) => { tone(70, 0.14, { type: 'sine', gain: 0.22 }, g); tone(1800, 0.7, { type: 'sine', to: 14000, gain: 0.01, delay: 0.04 }, g); hiss(0.45, 0.03, g); },
   tubeOff: (g) => { tone(900, 0.3, { type: 'sine', to: 60, gain: 0.05 }, g); hiss(0.2, 0.03, g); },
+  listen: (g) => { tone(520, 0.06, { type: 'triangle', gain: 0.08 }, g); tone(1040, 0.1, { type: 'triangle', gain: 0.08, delay: 0.07 }, g); },
   error: (g) => { tone(150, 0.12, { type: 'sawtooth', gain: 0.06 }, g); tone(110, 0.2, { type: 'sawtooth', gain: 0.06, delay: 0.12 }, g); },
 };
 const KEY_SFX = {
@@ -155,7 +157,7 @@ function say(text, err = false) {
 const KEY_LABELS = {
   up: '▲', down: '▼', left: '◀', right: '▶', ok: 'OK', back: 'ATRAS', home: 'INICIO', exit: 'SALIR',
   menu: 'MENU', tools: 'OPCIONES', vol_up: 'VOL +', vol_down: 'VOL -', mute: 'MUTE', power: 'POWER',
-  input: 'FUENTE', info: 'INFO', ch_up: 'CH +', ch_down: 'CH -', play_pause: 'PLAY/PAUSA', rewind: '<<', ff: '>>',
+  input: 'FUENTE', info: 'INFO', ch_up: 'CH +', ch_down: 'CH -', play_pause: 'PLAY/PAUSA', play: 'PLAY', pause: 'PAUSA', rewind: '<<', ff: '>>',
 };
 const canvas = $('static');
 const ctx = canvas.getContext('2d');
@@ -263,10 +265,13 @@ const KEYMAP = {
 };
 document.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA', 'SUMMARY'].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  // Enter o Espacio sobre un botón con foco lo activan a él, no mandan OK/pausa a la tele.
+  if (e.target.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (k === 't') { e.preventDefault(); $('text').focus(); return; }
   if (k === 'y') { e.preventDefault(); $('yt').focus(); return; }
   if (k === 's') { setSfx(!sfxOn); return; }
+  if (k === 'v') { e.preventDefault(); toggleVoice(); return; }
   const key = KEYMAP[k];
   if (!key) return;
   e.preventDefault();
@@ -414,6 +419,7 @@ $('loadApps').onclick = async () => {
   $('apps').replaceChildren(hint);
   try {
     const apps = await api('api/apps');
+    appsCache = apps;
     $('apps').replaceChildren(...apps.map((a) => {
       const b = document.createElement('button');
       b.textContent = a.name; b.title = a.id;
@@ -423,6 +429,88 @@ $('loadApps').onclick = async () => {
     if (!apps.length) { hint.textContent = 'La tele no informó apps.'; $('apps').replaceChildren(hint); }
   } catch (e) { hint.textContent = 'No pude cargar las apps.'; say(e.message, true); }
 };
+
+// ---------- voz ----------
+// El reconocimiento lo hace el navegador (Web Speech API); voice.js traduce la frase a una acción.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+let listening = false;
+let appsCache = null;
+async function knownApps() {
+  if (!appsCache) {
+    try { appsCache = await api('api/apps'); } catch (e) { return []; }
+  }
+  return appsCache;
+}
+function voiceLine(text, heard = false) {
+  $('voiceLine').textContent = text;
+  $('voiceLine').classList.toggle('heard', heard);
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function runVoice(text) {
+  const cmd = parseVoice(text, await knownApps());
+  if (!cmd) {
+    voiceLine(`No entendí: "${text}"`);
+    SFX.error();
+    return null;
+  }
+  voiceLine(`${text} → ${cmd.label}`, true);
+  try {
+    if (cmd.type === 'key') {
+      for (let i = 0; i < cmd.times; i++) { flash(cmd.key); await press(cmd.key); if (i < cmd.times - 1) await wait(220); }
+    } else if (cmd.type === 'volume') {
+      SFX.send(); await api('api/volume', { level: cmd.level }); refresh();
+    } else if (cmd.type === 'launch') {
+      SFX.send(); tune(); await api('api/launch', { id: cmd.id });
+    } else if (cmd.type === 'youtube') {
+      SFX.send(); tune(); await api('api/youtube', { query: cmd.query });
+    } else if (cmd.type === 'text') {
+      SFX.send(); await api('api/text', { text: cmd.text });
+    }
+  } catch (e) { say(e.message, true); }
+  return cmd;
+}
+const VOICE_ERRORS = {
+  'not-allowed': 'Permití el micrófono para este sitio y probá de nuevo.',
+  'service-not-allowed': 'El navegador bloqueó el reconocimiento de voz.',
+  'no-speech': 'No escuché nada.',
+  'audio-capture': 'No encuentro un micrófono.',
+  network: 'El reconocimiento de voz necesita internet.',
+};
+function toggleVoice() {
+  if (!SR) return voiceLine('Este navegador no reconoce voz. Usá Chrome, Edge o Safari.');
+  if (listening) return rec.stop();
+  let finalText = '';
+  rec = new SR();
+  rec.lang = (navigator.language || '').startsWith('es') ? navigator.language : 'es-AR';
+  rec.interimResults = true;
+  rec.continuous = false;
+  rec.onstart = () => {
+    listening = true;
+    $('voice').classList.add('live');
+    $('voice').setAttribute('aria-pressed', 'true');
+    voiceLine('Escuchando…');
+  };
+  rec.onresult = (e) => {
+    let interim = '';
+    for (let i = 0; i < e.results.length; i++) {
+      if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+      else interim += e.results[i][0].transcript;
+    }
+    voiceLine(finalText || interim, true);
+  };
+  rec.onerror = (e) => { if (e.error !== 'aborted') { voiceLine(VOICE_ERRORS[e.error] || `Error de voz: ${e.error}`); SFX.error(); } };
+  rec.onend = () => {
+    listening = false;
+    $('voice').classList.remove('live');
+    $('voice').setAttribute('aria-pressed', 'false');
+    if (finalText.trim()) runVoice(finalText.trim());
+  };
+  SFX.listen(true);
+  try { rec.start(); } catch (e) { voiceLine('No pude iniciar el micrófono.'); }
+}
+$('voice').onclick = toggleVoice;
+if (!SR) { $('voice').disabled = true; $('voice').title = 'Este navegador no reconoce voz (usá Chrome, Edge o Safari)'; }
 
 $('sfx').onclick = () => setSfx(!sfxOn);
 $('sfx').textContent = sfxOn ? 'SFX ON' : 'SFX OFF';

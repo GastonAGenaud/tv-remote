@@ -24,12 +24,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 HERE = Path(__file__).resolve().parent
 STATIC_DIR = HERE / "static"
 STATIC = {
     "style.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "voice.js": "text/javascript; charset=utf-8",
     "favicon.svg": "image/svg+xml",
 }
 MAX_BODY = 4096
@@ -611,7 +612,7 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "SAMEORIGIN",
     "Referrer-Policy": "no-referrer",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Permissions-Policy": "camera=(), microphone=(self), geolocation=()",  # micrófono: comandos de voz
     "Cache-Control": "no-store",
 }
 

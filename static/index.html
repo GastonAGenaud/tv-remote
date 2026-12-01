@@ -26,6 +26,8 @@
         <section class="remote" aria-label="Control remoto">
           <div class="ir"><span class="ir-led" id="ir"></span><span class="ir-label">IR</span></div>
 
+          <button id="voice" class="voice" data-icon="mic" title="Hablar (V)" aria-pressed="false"><span>VOZ</span></button>
+
           <div class="row">
             <button class="power" data-key="power" data-icon="power" title="Encender/apagar (P)" aria-label="Encender o apagar"></button>
             <button data-key="input" data-icon="input" title="Entrada / fuente" aria-label="Entrada"></button>
@@ -84,6 +86,7 @@
             <span><kbd>P</kbd></span><span>encender / apagar</span>
             <span><kbd>T</kbd><kbd>Y</kbd></span><span>escribir texto / buscar en YouTube</span>
             <span><kbd>X</kbd><kbd>O</kbd></span><span>salir / opciones</span>
+            <span><kbd>V</kbd></span><span>hablar un comando</span>
             <span><kbd>S</kbd></span><span>sonido sí / no</span>
           </div>
         </div>
@@ -155,6 +158,12 @@
           </div>
 
           <div class="card">
+            <h2>Voz</h2>
+            <p class="voice-line" id="voiceLine">Tocá <b>VOZ</b> o la tecla <kbd>V</kbd> y decí un comando.</p>
+            <p class="hint left">"subí el volumen" · "volumen 20" · "abrí Netflix" · "buscá lofi en YouTube" · "pausa" · "abajo tres veces" · "apagá la tele"</p>
+          </div>
+
+          <div class="card">
             <h2>Apps <button id="loadApps" class="mini">Cargar</button></h2>
             <div class="apps" id="apps"><span class="hint left">Conectá la tele y tocá Cargar.</span></div>
           </div>
@@ -174,6 +183,7 @@
     <div class="knobs" aria-hidden="true"><span></span><span></span></div>
   </footer>
 </div>
+<script src="static/voice.js"></script>
 <script src="static/app.js"></script>
 </body>
 </html>

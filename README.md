@@ -15,6 +15,7 @@ no necesita la nube ni dependencias: un archivo Python y una página.
 - **Apps**: lista las instaladas, las abre y muestra cuál está en primer plano.
 - **YouTube**: abre una búsqueda o reproduce un link pegado.
 - **Texto**: escribe en la tele cuando hay un teclado de Samsung abierto.
+- **Voz**: decí "subí el volumen", "abrí Netflix" o "buscá lofi en YouTube" y lo hace.
 - **Encendido**: Wake-on-LAN si la tele lo tiene habilitado.
 - **Teclado de la compu**: flechas, Enter, Esc y atajos de una tecla.
 - **Tele de tubo**: vidrio curvo, scanlines, haz de barrido, nieve sin señal y efectos de sonido 8-bit (se apagan con `S`).
@@ -71,7 +72,30 @@ Si `TV_REMOTE_HOST` no es local y no hay contraseña ni usuarios de Tailscale, e
 | `Espacio` `,` `.` | play-pausa / retroceder / adelantar |
 | `P` | encender / apagar |
 | `T` / `Y` | escribir texto / buscar en YouTube |
+| `V` | hablar un comando |
 | `S` | sonido sí / no |
+
+## Comandos de voz
+
+Tocá **VOZ** o la tecla `V` y hablá. Entiende español; algunos ejemplos:
+
+| Decís | Hace |
+|---|---|
+| "subí el volumen", "más bajo", "bajá el volumen cinco" | sube o baja (3 pasos si no decís cuántos) |
+| "volumen 20", "poné el volumen en 15" | fija el nivel exacto |
+| "silencio" | silencia |
+| "abrí Netflix", "poné Disney", "YouTube" | abre la app |
+| "buscá lofi en YouTube", "buscar gatos" | busca en YouTube |
+| "pausa", "dale play", "adelantar", "retroceder" | reproducción |
+| "arriba", "abajo tres veces", "ok", "atrás", "inicio" | navegación |
+| "siguiente canal", "fuente", "ajustes" | canales, entrada, menú |
+| "apagá la tele" | apaga |
+| "escribí hola mundo" | escribe en un teclado abierto |
+
+Usa el reconocimiento de voz del navegador (Chrome, Edge o Safari; Firefox no lo trae). Necesita
+HTTPS o `localhost`, permiso de micrófono e internet: **en Chrome el audio se manda a Google para
+transcribirlo**, solo mientras el botón está en rojo. La frase se interpreta en tu navegador
+(`static/voice.js`) y al server solo llega la acción.
 
 ## Compatibilidad
 
@@ -92,7 +116,8 @@ que expongan el puerto 8002. Límites conocidos:
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v   # server
+node --test tests/                         # intérprete de voz
 ```
 
 ## Créditos

@@ -197,6 +197,12 @@ button svg { width: 18px; height: 18px; display: block; fill: currentColor; shap
 .ir-led.on { background: var(--red); box-shadow: 0 0 10px var(--red), inset 1px 1px 0 #ffb3b3; }
 .ir-label { font: 400 8px/1 var(--pixel); color: var(--muted); }
 
+.voice { display: flex; align-items: center; justify-content: center; gap: 10px; height: 40px; padding: 0; }
+.voice.live { color: #fff; background: #7a1414; border-color: var(--red); box-shadow: inset 2px 2px 0 #c44, inset -2px -2px 0 #400, 0 0 16px rgba(255, 77, 77, .6); animation: blink .7s steps(1) infinite; }
+.voice:disabled span::after { content: " N/D"; }
+.voice-line { margin: 0 0 8px; min-height: 1.3em; color: var(--fg); overflow-wrap: anywhere; }
+.voice-line.heard { color: var(--neon); }
+.voice-line.heard::before { content: "> "; color: var(--amber); }
 .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .row button, .rocker button { height: 44px; display: grid; place-items: center; padding: 0; }
 .power { color: var(--red); }

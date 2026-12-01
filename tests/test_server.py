@@ -77,6 +77,8 @@ class OpenLocalTests(HttpCase):
         self.assertIn(b"TV Remote", body)
         self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertIn("microphone=(self)", headers["Permissions-Policy"])  # voz: solo esta página
+        self.assertIn("camera=()", headers["Permissions-Policy"])
         self.assertNotIn("Python", headers.get("Server", ""))
 
     def test_status(self):
@@ -114,6 +116,7 @@ class OpenLocalTests(HttpCase):
 
     def test_static_whitelist(self):
         self.assertEqual(self.call("/static/app.js")[0], 200)
+        self.assertEqual(self.call("/static/voice.js")[0], 200)
         self.assertEqual(self.call("/static/../server.py")[0], 404)
         self.assertEqual(self.call("/server.py")[0], 404)
 

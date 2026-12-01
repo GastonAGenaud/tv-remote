@@ -52,6 +52,14 @@ pedido. Con `TV_REMOTE_TAILSCALE_USERS` el puente solo acepta esos logins. La ca
 Se manda en `Authorization: Bearer` y el navegador la guarda en `localStorage`. Usá una de al menos
 24 caracteres aleatorios. Para rotarla, cambiá `TV_REMOTE_TOKEN` y reiniciá.
 
+## Micrófono
+
+La cabecera `Permissions-Policy` habilita el micrófono solo para la propia página (`microphone=(self)`);
+cámara y ubicación siguen bloqueadas. El micrófono se abre únicamente al tocar **VOZ** y el navegador
+pide permiso la primera vez. El reconocimiento es del navegador: en Chrome el audio viaja a Google.
+Si eso no te sirve, no uses el botón: el resto funciona igual. Embebido en otra página, el `iframe`
+necesita `allow="microphone"`.
+
 ## Lo que este proyecto no resuelve
 
 - Los protocolos de la tele (8001, 8080, 9197) no tienen autenticación: cualquiera en tu red local
