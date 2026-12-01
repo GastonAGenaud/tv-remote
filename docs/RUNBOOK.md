@@ -1,3 +1,5 @@
+[English](en/RUNBOOK.md)
+
 # Runbook
 
 Despliegue, operación y diagnóstico.
@@ -60,7 +62,7 @@ Los logs marcan con `WARN` los hosts rechazados, usuarios no autorizados y contr
 | Página sin estilos en la subruta | Falta la barra final en la URL | Entrar a `/tv-remote/`. |
 | "No pude abrir la conexión" | Tele apagada, en otra red, o el host no llega | `curl http://<tele>:8001/api/v2/` desde el host. |
 | "La tele no respondió" | No se aceptó el aviso en pantalla | Reconectar y aceptar con el control físico. |
-| "La tele rechazó la conexión" | El dispositivo quedó denegado | Ajustes → General → Administrador de dispositivos externos → Lista de dispositivos. |
+| "La tele rechazó la conexión" | El dispositivo quedó denegado | Ajustes → General → Administrador de dispositivos externos → Administrador de conexión de dispositivos → Lista de dispositivos. |
 | "El certificado de la tele cambió" | Reset o actualización de la tele, u otro equipo en su IP | Verificar la IP; si es tu tele, **Olvidar** y reconectar. |
 | Las teclas no hacen nada | La tele cerró el canal al apagarse | Recargar; el puente reconecta solo con el token guardado. |
 | No enciende desde la interfaz | Wake-on-LAN no llega (Docker bridge, WSL, otra VLAN) o está deshabilitado | Activar *Encender con dispositivo móvil*; correr el server fuera de Docker o con `network_mode: host`. |
@@ -81,5 +83,5 @@ docker compose down --rmi local
 rm -rf data .env
 ```
 
-En la tele: Ajustes → General → Administrador de dispositivos externos → Lista de dispositivos, y
+En la tele: Ajustes → General → Administrador de dispositivos externos → Administrador de conexión de dispositivos → Lista de dispositivos, y
 quitar el control.

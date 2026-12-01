@@ -1,3 +1,5 @@
+[English](en/SECURITY.md)
+
 # Seguridad
 
 Quien llega a esta API maneja tu tele: enciende, cambia el volumen, abre apps. El diseño parte de

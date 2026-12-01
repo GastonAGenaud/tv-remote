@@ -100,6 +100,13 @@ class OpenLocalTests(HttpCase):
         self.assertEqual(self.call("/api/key", {"key": "up"}, {"Origin": "https://evil.example"})[0], 403)
         self.assertEqual(self.call("/api/key", {"key": "up"}, {"Origin": "http://localhost"})[0], 200)
 
+    def test_messages_follow_the_requested_language(self):
+        es = json.loads(self.call("/api/connect", {"host": "8.8.8.8"})[1])["error"]
+        en = json.loads(self.call("/api/connect", {"host": "8.8.8.8"}, {"X-Lang": "en"})[1])["error"]
+        self.assertIn("IP privada", es)
+        self.assertIn("private IP", en)
+        self.assertEqual(json.loads(self.call("/api/nope", headers={"X-Lang": "en-US"})[1])["error"], "not found")
+
     def test_key_validation(self):
         self.assertEqual(self.call("/api/key", {"key": "up"})[0], 200)
         self.assertEqual(self.call("/api/key", {"key": "; rm -rf /"})[0], 400)
@@ -118,6 +125,7 @@ class OpenLocalTests(HttpCase):
     def test_static_whitelist(self):
         self.assertEqual(self.call("/static/app.js")[0], 200)
         self.assertEqual(self.call("/static/voice.js")[0], 200)
+        self.assertEqual(self.call("/static/i18n.js")[0], 200)
         status, body, headers = self.call("/static/manifest.webmanifest")
         self.assertEqual((status, headers["Content-Type"]), (200, "application/manifest+json"))
         self.assertEqual(json.loads(body)["display"], "standalone")

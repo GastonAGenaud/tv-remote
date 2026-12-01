@@ -1,3 +1,5 @@
+[English](en/IMPLEMENTATION.md)
+
 # Implementación
 
 ## Arquitectura
@@ -131,6 +133,25 @@ Errores: `400` entrada inválida, `401` falta contraseña, `403` host/origen/usu
 El orden de las reglas importa: búsquedas y texto primero, después volumen, apps y por último
 teclas sueltas. Para sumar frases, agregá una entrada a `KEYS` o un alias a `ALIASES` y su caso en
 `tests/test_voice.js`.
+
+## Idiomas, temas y modo demo
+
+- **Idiomas** (`static/i18n.js`): un diccionario con las mismas claves en español e inglés. El HTML
+  marca qué traducir con `data-i18n`, `data-i18n-html`, `data-i18n-ph`, `data-i18n-title` y
+  `data-i18n-aria`. El idioma inicial sale del navegador y la elección se guarda en `localStorage`.
+  La interfaz manda `X-Lang` en cada pedido y el server responde en ese idioma (`MESSAGES` y `tr()`
+  en `server.py`). `tests/test_i18n.js` verifica que no falte ninguna clave.
+- **Temas**: cada tema pisa las variables de color en `body[data-theme]` (`style.css`). Para sumar
+  uno: un bloque de variables, su nombre en `THEMES` (`app.js`) y su texto `theme.<nombre>` en el diccionario.
+- **Vistas**: `body[data-view]` vale `full` (la tele, que se maneja con el panel) o `control` (solo
+  el control remoto, sin gabinete; default bajo 860 px).
+- **Modo demo**: con `?demo` en la URL, o cuando la página está alojada sin API detrás, `app.js`
+  reemplaza las llamadas al server por una tele simulada (`demoApi`). Sirve para mostrar el proyecto
+  en un hosting público y para grabar tutoriales sin tocar una tele real.
+- **Tipografía**: las dos fuentes pixel se usan solo en múltiplos de su grilla (8 px y 16 px), sin
+  ligaduras ni suavizado, para que no se deformen las letras.
+- **Seguro de repetición**: mantener apretado un botón repite hasta 15 veces y se corta al soltar en
+  cualquier parte, al perder el foco la ventana o al ocultarse la pestaña.
 
 ## Agregar otra marca de tele
 

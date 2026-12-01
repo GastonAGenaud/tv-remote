@@ -2,6 +2,7 @@
 // tv-remote · interfaz. Rutas relativas para poder publicarse en una subruta (ej. /tv-remote/).
 
 const $ = (id) => document.getElementById(id);
+const t = I18N.t;
 const TOKEN_KEY = 'tv-remote-token';
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -33,6 +34,7 @@ const ICONS = {
   mute: ['...#....', '..##....', '####.#.#', '####..#.', '####.#.#', '..##....', '...#....', '........'],
   tools: ['........', '#.#####.', '........', '#.#####.', '........', '#.#####.', '........', '........'],
   info: ['...##...', '...##...', '........', '..###...', '...##...', '...##...', '..####..', '........'],
+  sound: ['...#....', '..##.#..', '####..#.', '####..#.', '####..#.', '..##.#..', '...#....', '........'],
   instagram: ['.######.', '#.....##', '#.####.#', '#.#..#.#', '#.#..#.#', '#.####.#', '#......#', '.######.'],
   globe: ['..####..', '.#.##.#.', '#..##..#', '########', '########', '#..##..#', '.#.##.#.', '..####..'],
   mic: ['..####..', '..####..', '..####..', '#.####.#', '#.####.#', '.######.', '...##...', '..####..'],
@@ -120,18 +122,62 @@ const KEY_SFX = {
   vol_up: 'volUp', vol_down: 'volDown', mute: 'mute', power: 'power', input: 'channel', ch_up: 'channel', ch_down: 'channel',
   play_pause: 'media', rewind: 'media', ff: 'media',
 };
+function paintSfx() {
+  $('sfx').replaceChildren(icon(sfxOn ? 'sound' : 'mute'));
+  $('sfx').title = t(sfxOn ? 'sfx.on' : 'sfx.off');
+  $('sfx').setAttribute('aria-label', $('sfx').title);
+  $('sfx').setAttribute('aria-pressed', String(sfxOn));
+}
 function setSfx(on) {
   sfxOn = on;
   localStorage.setItem(SFX_KEY, on ? 'on' : 'off');
-  $('sfx').textContent = on ? 'SONIDO ON' : 'SONIDO OFF';
-  $('sfx').setAttribute('aria-pressed', String(on));
+  paintSfx();
   if (on) SFX.ok(true);
 }
 
 // ---------- API ----------
 let token = localStorage.getItem(TOKEN_KEY) || '';
+// ---------- modo demo: una tele simulada, sin server ni tele real ----------
+// Se activa con ?demo en la URL, o solo cuando la página está alojada como archivos estáticos
+// (por ejemplo en un hosting público), donde no hay API a la que llamarle.
+let demo = new URLSearchParams(location.search).has('demo');
+const DEMO_APPS = [['111299001912', 'YouTube'], ['3201907018807', 'Netflix'], ['3201910019365', 'Prime Video'], ['3201901017640', 'Disney+'],
+  ['3201606009684', 'Spotify'], ['3201807016597', 'Apple TV'], ['3201601007230', 'Max']];
+const fakeTv = { host: '192.168.1.50', state: 'connected', ime: null, version: 'demo', user: null, name: 'Samsung TV (demo)', model: 'DEMO', power: 'on', volume: 27, muted: false, app: 'YouTube' };
+function demoApi(path, body = {}) {
+  const tv = fakeTv;
+  const ok = { ok: true };
+  switch (path) {
+    case 'api/status': return tv.power === 'on' ? { ...tv } : { ...tv, volume: undefined, app: undefined };
+    case 'api/apps': return DEMO_APPS.map(([id, name]) => ({ id, name }));
+    case 'api/key': {
+      const k = body.key;
+      if (k === 'power') tv.power = tv.power === 'on' ? 'off' : 'on';
+      else if (tv.power !== 'on') return ok;
+      else if (k === 'vol_up') { tv.volume = Math.min(100, tv.volume + 1); tv.muted = false; }
+      else if (k === 'vol_down') { tv.volume = Math.max(0, tv.volume - 1); tv.muted = false; }
+      else if (k === 'mute') tv.muted = !tv.muted;
+      else if (k === 'home' || k === 'exit') tv.app = null;
+      return ok;
+    }
+    case 'api/volume': tv.volume = Math.max(0, Math.min(100, Number(body.level) || 0)); tv.muted = false; return { ...ok, volume: tv.volume };
+    case 'api/launch': tv.app = (DEMO_APPS.find(([id]) => id === body.id) || [])[1] || tv.app; return ok;
+    case 'api/youtube': tv.app = 'YouTube'; return { ...ok, mode: /youtu\.?be|[?&]v=/.test(body.query || '') ? 'video' : 'search' };
+    case 'api/connect': tv.state = 'connected'; return { ...ok, message: t('demo.connected') };
+    case 'api/discover': return [{ host: tv.host, name: tv.name, model: tv.model }];
+    case 'api/wake': tv.power = 'on'; return ok;
+    default: return ok; // text, forget, disconnect, events
+  }
+}
+function enterDemo() {
+  demo = true;
+  document.body.dataset.demo = '';
+  say(t('demo.banner'));
+}
+
 async function api(path, body) {
-  const headers = {};
+  if (demo) return demoApi(path, body);
+  const headers = { 'X-Lang': I18N.lang }; // el server responde en este idioma
   if (token) headers.Authorization = `Bearer ${token}`;
   const opts = { headers };
   if (body !== undefined) {
@@ -141,6 +187,11 @@ async function api(path, body) {
     headers['X-TV-Remote'] = '1';
   }
   const r = await fetch(path, opts);
+  // Sin API detrás (archivos estáticos): 404 o HTML en vez de JSON → tele simulada.
+  if (path === 'api/status' && (r.status === 404 || r.status === 405 || !(r.headers.get('Content-Type') || '').includes('json'))) {
+    enterDemo();
+    return demoApi(path, body);
+  }
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) {
     $('loginCard').hidden = false;
@@ -157,18 +208,17 @@ function say(text, err = false) {
 }
 
 // ---------- pantalla: estática y OSD ----------
-const KEY_LABELS = {
-  up: '▲', down: '▼', left: '◀', right: '▶', ok: 'OK', back: 'ATRAS', home: 'INICIO', exit: 'SALIR',
-  menu: 'MENU', tools: 'OPCIONES', vol_up: 'VOL +', vol_down: 'VOL -', mute: 'MUTE', power: 'POWER',
-  input: 'FUENTE', info: 'INFO', ch_up: 'CH +', ch_down: 'CH -', play_pause: 'PLAY/PAUSA', play: 'PLAY', pause: 'PAUSA', rewind: '<<', ff: '>>',
-};
+const KEY_SYMBOLS = { up: '▲', down: '▼', left: '◀', right: '▶', ok: 'OK', vol_up: 'VOL +', vol_down: 'VOL -', ch_up: 'CH +', ch_down: 'CH -', rewind: '<<', ff: '>>' };
+const keyLabel = (key) => KEY_SYMBOLS[key] || (t('key.' + key) === 'key.' + key ? '' : t('key.' + key));
 const canvas = $('static');
 const ctx = canvas.getContext('2d');
 const noise = ctx.createImageData(canvas.width, canvas.height);
+const tube = $('tube');
 let connected = false;
 let lastNoise = 0;
+// La nieve cubre toda la pantalla: fija cuando no hay señal, y un instante al sintonizar.
 function drawNoise(ts) {
-  if (!connected && ts - lastNoise > 70) {
+  if ((!connected || tube.classList.contains('tune')) && ts - lastNoise > 70) {
     lastNoise = ts;
     const d = noise.data;
     for (let i = 0; i < d.length; i += 4) {
@@ -194,42 +244,65 @@ drawNoise(100);
 
 const bar = $('volBar');
 for (let i = 0; i < 20; i++) bar.append(document.createElement('i'));
+let lastVolume;
+let volTimerOsd;
 function showVolume(level, muted) {
   const known = typeof level === 'number';
-  $('osdVol').hidden = !known;
   $('volume').disabled = !known;
-  if (!known) return;
+  $('volCard').textContent = known ? (muted ? 'MUTE' : String(level).padStart(2, '0')) : '--';
+  if (!known) { $('osdVol').hidden = true; lastVolume = undefined; return; }
   [...bar.children].forEach((b, i) => b.classList.toggle('on', i < Math.round(level / 5)));
   bar.classList.toggle('muted', !!muted);
   $('osdVolLabel').textContent = muted ? 'MUTE' : 'VOL';
   $('volNum').textContent = String(level).padStart(2, '0');
   if (document.activeElement !== $('volume')) $('volume').value = level;
+  // el cartel de volumen aparece solo cuando cambia, y se va solo
+  const sig = `${level}/${!!muted}`;
+  if (lastVolume !== undefined && sig !== lastVolume) {
+    $('osdVol').hidden = false;
+    clearTimeout(volTimerOsd);
+    volTimerOsd = setTimeout(() => { $('osdVol').hidden = true; }, 2600);
+  }
+  lastVolume = sig;
 }
 let osdTimer;
 function osdKey(key) {
-  $('osdKey').textContent = KEY_LABELS[key] || '';
+  $('osdKey').textContent = keyLabel(key);
   $('osdKey').classList.remove('pop');
   void $('osdKey').offsetWidth; // reinicia la animación
   $('osdKey').classList.add('pop');
   clearTimeout(osdTimer);
   osdTimer = setTimeout(() => { $('osdKey').textContent = ''; }, 1200);
-  $('ir').classList.add('on');
-  setTimeout(() => $('ir').classList.remove('on'), 120);
+  flashIR();
 }
+// El LED infrarrojo destella 150 ms con cada botón del control y cada atajo de teclado.
+let irTimer;
+function flashIR() {
+  $('ir').classList.add('on');
+  clearTimeout(irTimer);
+  irTimer = setTimeout(() => $('ir').classList.remove('on'), 150);
+}
+document.querySelector('.remote').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) flashIR(); });
 
 // ---------- teclas ----------
 let volTimer;
+// Apagado de tubo: la imagen se aplasta a una línea, después a un punto, y queda el vidrio oscuro.
+function powerOff() {
+  tube.classList.add('off');
+  setTimeout(() => { tube.classList.remove('off', 'on'); tube.classList.add('standby'); }, 640);
+  setTimeout(refresh, 2500);
+}
 function tune() {
-  const el = $('screen');
-  el.classList.remove('tune');
-  void el.offsetWidth;
-  el.classList.add('tune');
-  setTimeout(() => el.classList.remove('tune'), 600);
+  tube.classList.remove('tune');
+  void tube.offsetWidth;
+  tube.classList.add('tune');
+  setTimeout(() => tube.classList.remove('tune'), 600);
 }
 async function press(key, long = false) {
   osdKey(key);
   (SFX[KEY_SFX[key]] || SFX.nav)(true);
   if (KEY_SFX[key] === 'channel') tune();
+  if (key === 'power' && connected) powerOff();
   try {
     const r = await api('api/key', { key, long });
     if (r.message) say(r.message);
@@ -243,18 +316,27 @@ function flash(key) {
   });
 }
 // Click simple; los data-repeat repiten mientras se mantienen apretados.
+// Seguro: una sola repetición activa en toda la página, con tope, que se corta al soltar en cualquier
+// lado, al perder el foco la ventana o al ocultarse la pestaña. Así una tecla nunca queda "pegada".
+const MAX_REPEATS = 15;
+let holdTimer, repeatTimer;
+function stopRepeat() { clearTimeout(holdTimer); clearInterval(repeatTimer); }
+['pointerup', 'pointercancel'].forEach((ev) => document.addEventListener(ev, stopRepeat, true));
+window.addEventListener('blur', stopRepeat);
+document.addEventListener('visibilitychange', stopRepeat);
 document.querySelectorAll('[data-key]').forEach((b) => {
-  let hold, rep;
-  const stop = () => { clearTimeout(hold); clearInterval(rep); };
   b.addEventListener('pointerdown', (e) => {
     if (e.button) return;
+    stopRepeat();
     press(b.dataset.key);
     if (b.hasAttribute('data-repeat')) {
-      stop();
-      hold = setTimeout(() => { rep = setInterval(() => press(b.dataset.key), 180); }, 400);
+      holdTimer = setTimeout(() => {
+        let n = 0;
+        repeatTimer = setInterval(() => { if (++n > MAX_REPEATS) return stopRepeat(); press(b.dataset.key); }, 180);
+      }, 400);
     }
   });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, stop));
+  b.addEventListener('pointerleave', stopRepeat);
   // Enter/Espacio con foco en el botón (accesibilidad de teclado).
   b.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); flash(b.dataset.key); press(b.dataset.key); }
@@ -271,6 +353,7 @@ document.addEventListener('keydown', (e) => {
   // Enter o Espacio sobre un botón con foco lo activan a él, no mandan OK/pausa a la tele.
   if (e.target.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if ('tysv'.includes(k)) flashIR();
   if (k === 't') { e.preventDefault(); $('text').focus(); return; }
   if (k === 'y') { e.preventDefault(); $('yt').focus(); return; }
   if (k === 's') { setSfx(!sfxOn); return; }
@@ -283,17 +366,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- estado ----------
-const STATE_TEXT = {
-  connecting: 'Esperando que aceptes en la tele…', denied: 'La tele rechazó la conexión',
-  offline: 'Sin conexión con la tele', none: 'Abrí CONFIG y conectá la tele',
-  cert_changed: 'El certificado de la tele cambió: tocá Olvidar y reconectá',
-};
 let lastApp;
 function signal(now) {
   if (now === connected) return;
-  const el = $('screen');
   if (now) { SFX.tubeOn(); tune(); }
-  else if (connected) { SFX.tubeOff(); el.classList.add('off'); setTimeout(() => el.classList.remove('off'), 450); }
+  else if (connected) SFX.tubeOff();
   connected = now;
 }
 async function refresh() {
@@ -303,12 +380,10 @@ async function refresh() {
   } catch (e) {
     signal(false);
     $('dot').className = 'dot none';
-    $('screen').classList.remove('on');
+    tube.classList.remove('on', 'standby');
     $('standby').classList.remove('on');
-    $('osdChannel').textContent = e.status === 401 ? 'BLOQUEADO' : 'SIN SEÑAL';
-    $('osdName').textContent = '';
-    $('osdApp').textContent = '';
-    $('tvDetail').textContent = e.status === 401 ? 'Ingresá la contraseña de acceso' : (e.status ? e.message : 'El server no responde');
+    $('tvName').textContent = t('status.none');
+    $('tvDetail').textContent = e.status === 401 ? t('state.locked') : (e.status ? e.message : t('state.noserver'));
     showVolume(null);
     return;
   }
@@ -318,20 +393,18 @@ async function refresh() {
   lastApp = connected ? s.app : undefined;
   $('dot').className = 'dot ' + (s.state === 'connected' ? 'device' : s.state === 'connecting' ? 'unauthorized' : 'offline');
   if (s.host && !$('host').value && document.activeElement !== $('host')) $('host').value = s.host;
-  $('tvName').textContent = s.name || (s.host ? 'Samsung TV' : 'Sin tele conectada');
-  const parts = [s.power === 'on' ? 'encendida' : s.power ? 'apagada' : null, connected ? (s.app || 'TV / HDMI') : null,
+  $('tvName').textContent = s.name || (s.host ? 'Samsung TV' : t('status.none'));
+  const parts = [s.power === 'on' ? t('power.on') : s.power ? t('power.off') : null, connected ? (s.app || t('osd.live')) : null,
     connected && typeof s.volume === 'number' ? (s.muted ? 'MUTE' : 'VOL ' + s.volume) : null].filter(Boolean);
   // Sin tele elegida, o rechazada: la configuración se abre sola una vez.
   if ((!s.host || s.state === 'denied' || s.state === 'cert_changed') && !cfgTouched) setConfig(true);
-  $('tvDetail').textContent = s.state === 'connected' ? parts.join(' · ') : STATE_TEXT[s.state] || s.state;
-  $('screen').classList.toggle('on', connected);
+  $('tvDetail').textContent = s.state === 'connected' ? parts.join(' · ') : t('state.' + s.state);
+  tube.classList.toggle('on', connected);
+  tube.classList.toggle('standby', !connected && !!s.host && s.power !== 'on' && s.state === 'connected');
   $('standby').classList.toggle('on', connected);
-  $('osdChannel').textContent = connected ? 'AV 1' : s.state === 'connected' ? 'STANDBY' : 'SIN SEÑAL';
-  $('osdName').textContent = connected ? (s.name || 'SAMSUNG TV').toUpperCase() : '';
-  $('osdApp').textContent = connected ? (s.app ? '▶ ' + s.app.toUpperCase() : 'TV / HDMI') : '';
   showVolume(connected ? s.volume : null, s.muted);
   const typing = s.ime !== null && s.ime !== undefined;
-  $('text').placeholder = typing ? 'Teclado abierto en la tele: escribí acá' : 'Con un teclado abierto en la tele (T)';
+  $('text').placeholder = t(typing ? 'write.ph.live' : 'write.ph');
   $('text').classList.toggle('typing', typing);
   if (s.version) $('version').textContent = 'v' + s.version;
 }
@@ -345,7 +418,7 @@ $('login').onclick = async () => {
     localStorage.setItem(TOKEN_KEY, token);
     $('token').value = '';
     SFX.send(true);
-    say('Acceso concedido.');
+    say(t('login.ok'));
     refresh();
   } catch (e) { say(e.message, true); }
 };
@@ -353,8 +426,8 @@ $('token').addEventListener('keydown', (e) => e.key === 'Enter' && $('login').cl
 
 $('connect').onclick = async () => {
   const host = $('host').value.trim();
-  if (!host) return say('Escribí la IP de la tele o tocá Buscar.', true);
-  say('Conectando… si es la primera vez, aceptá el permiso en la tele.');
+  if (!host) return say(t('conn.missing'), true);
+  say(t('conn.connecting'));
   $('connect').disabled = true;
   try { const r = await api('api/connect', { host }); say(r.message, !r.ok); }
   catch (e) { say(e.message, true); }
@@ -364,13 +437,13 @@ $('connect').onclick = async () => {
 $('host').addEventListener('keydown', (e) => e.key === 'Enter' && $('connect').click());
 
 $('discover').onclick = async () => {
-  say('Buscando en la red (unos segundos)…');
+  say(t('disc.searching'));
   $('found').replaceChildren();
   $('discover').disabled = true;
   try {
     const list = await api('api/discover', {});
-    if (!list.length) say('No encontré teles Samsung. ¿Está encendida y en la misma red?', true);
-    else say(`Encontré ${list.length}. Tocá una para conectar.`);
+    if (!list.length) say(t('disc.none'), true);
+    else say(t('disc.found', { n: list.length }));
     for (const d of list) {
       const b = document.createElement('button');
       const tag = document.createElement('span');
@@ -384,8 +457,8 @@ $('discover').onclick = async () => {
 };
 
 $('forget').onclick = async () => {
-  if (!confirm('¿Olvidar esta tele? Vas a tener que volver a aceptar el permiso en pantalla.')) return;
-  try { await api('api/forget', {}); $('host').value = ''; say('Tele olvidada.'); } catch (e) { say(e.message, true); }
+  if (!confirm(t('forget.confirm'))) return;
+  try { await api('api/forget', {}); $('host').value = ''; say(t('forget.done')); } catch (e) { say(e.message, true); }
   refresh();
 };
 
@@ -401,7 +474,7 @@ $('sendYt').onclick = async () => {
   SFX.send(true);
   try {
     const r = await api('api/youtube', { query });
-    say(r.mode === 'video' ? 'Reproduciendo en YouTube.' : `Buscando "${query}" en YouTube.`);
+    say(r.mode === 'video' ? t('yt.play') : t('yt.search', { q: query }));
     $('yt').value = '';
   } catch (e) { say(e.message, true); }
 };
@@ -421,19 +494,24 @@ $('volume').addEventListener('change', async () => {
 
 $('loadApps').onclick = async () => {
   const hint = document.createElement('span');
-  hint.className = 'hint left'; hint.textContent = 'Cargando…';
+  hint.className = 'hint left'; hint.textContent = t('apps.loading');
   $('apps').replaceChildren(hint);
   try {
     const apps = await api('api/apps');
     appsCache = apps;
     $('apps').replaceChildren(...apps.map((a) => {
       const b = document.createElement('button');
-      b.textContent = a.name; b.title = a.id;
-      b.onclick = () => { SFX.send(true); tune(); return api('api/launch', { id: a.id }).then(() => say(`Abriendo ${a.name}.`)).catch((e) => say(e.message, true)); };
+      const key = document.createElement('span');
+      const name = document.createElement('span');
+      // iniciales como ícono: "Prime Video" → PV, "Disney+" → D+
+      key.className = 'app-key'; key.textContent = a.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() + (a.name.endsWith('+') ? '+' : '');
+      name.className = 'app-name'; name.textContent = a.name;
+      b.className = 'app'; b.title = a.name; b.append(key, name);
+      b.onclick = () => { SFX.send(true); tune(); return api('api/launch', { id: a.id }).then(() => say(t('apps.opening', { name: a.name }))).catch((e) => say(e.message, true)); };
       return b;
     }));
-    if (!apps.length) { hint.textContent = 'La tele no informó apps.'; $('apps').replaceChildren(hint); }
-  } catch (e) { hint.textContent = 'No pude cargar las apps.'; say(e.message, true); }
+    if (!apps.length) { hint.textContent = t('apps.none'); $('apps').replaceChildren(hint); }
+  } catch (e) { hint.textContent = t('apps.fail'); say(e.message, true); }
 };
 
 // ---------- voz ----------
@@ -453,14 +531,21 @@ function voiceLine(text, heard = false) {
   $('voiceLine').classList.toggle('heard', heard);
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function voiceLabel(cmd) {
+  if (cmd.type === 'key') return keyLabel(cmd.key) + (cmd.times > 1 ? ` x${cmd.times}` : '');
+  if (cmd.type === 'volume') return t('voice.volume', { n: cmd.level });
+  if (cmd.type === 'launch') return t('voice.open', { name: cmd.name.toUpperCase() });
+  if (cmd.type === 'youtube') return `YOUTUBE: ${cmd.query.toUpperCase()}`;
+  return t('voice.text', { text: cmd.text.toUpperCase() });
+}
 async function runVoice(text) {
   const cmd = parseVoice(text, await knownApps());
   if (!cmd) {
-    voiceLine(`No entendí: "${text}"`);
+    voiceLine(t('voice.unknown', { text }));
     SFX.error();
     return null;
   }
-  voiceLine(`${text} → ${cmd.label}`, true);
+  voiceLine(`${text} → ${voiceLabel(cmd)}`, true);
   try {
     if (cmd.type === 'key') {
       for (let i = 0; i < cmd.times; i++) { flash(cmd.key); await press(cmd.key); if (i < cmd.times - 1) await wait(220); }
@@ -476,26 +561,21 @@ async function runVoice(text) {
   } catch (e) { say(e.message, true); }
   return cmd;
 }
-const VOICE_ERRORS = {
-  'not-allowed': 'Permití el micrófono para este sitio y probá de nuevo.',
-  'service-not-allowed': 'El navegador bloqueó el reconocimiento de voz.',
-  'no-speech': 'No escuché nada.',
-  'audio-capture': 'No encuentro un micrófono.',
-  network: 'El reconocimiento de voz necesita internet.',
-};
 function toggleVoice() {
-  if (!SR) return voiceLine('Este navegador no reconoce voz. Usá Chrome, Edge o Safari.');
+  if (!SR) return voiceLine(t('voice.unsupported'));
   if (listening) return rec.stop();
   let finalText = '';
   rec = new SR();
-  rec.lang = (navigator.language || '').startsWith('es') ? navigator.language : 'es-AR';
+  // se escucha en el idioma de la interfaz (el intérprete entiende los dos)
+  const nav = navigator.language || '';
+  rec.lang = nav.toLowerCase().startsWith(I18N.lang) ? nav : (I18N.lang === 'es' ? 'es-AR' : 'en-US');
   rec.interimResults = true;
   rec.continuous = false;
   rec.onstart = () => {
     listening = true;
     $('voice').classList.add('live');
     $('voice').setAttribute('aria-pressed', 'true');
-    voiceLine('Escuchando…');
+    voiceLine(t('voice.listening'));
   };
   rec.onresult = (e) => {
     let interim = '';
@@ -505,7 +585,7 @@ function toggleVoice() {
     }
     voiceLine(finalText || interim, true);
   };
-  rec.onerror = (e) => { if (e.error !== 'aborted') { voiceLine(VOICE_ERRORS[e.error] || `Error de voz: ${e.error}`); SFX.error(); } };
+  rec.onerror = (e) => { if (e.error !== 'aborted') { voiceLine(t('voice.err.' + e.error) === 'voice.err.' + e.error ? t('voice.error', { code: e.error }) : t('voice.err.' + e.error)); SFX.error(); } };
   rec.onend = () => {
     listening = false;
     $('voice').classList.remove('live');
@@ -513,14 +593,13 @@ function toggleVoice() {
     if (finalText.trim()) runVoice(finalText.trim());
   };
   SFX.listen(true);
-  try { rec.start(); } catch (e) { voiceLine('No pude iniciar el micrófono.'); }
+  try { rec.start(); } catch (e) { voiceLine(t('voice.nostart')); }
 }
 $('voice').onclick = toggleVoice;
-if (!SR) { $('voice').disabled = true; $('voice').title = 'Este navegador no reconoce voz (usá Chrome, Edge o Safari)'; }
+if (!SR) $('voice').disabled = true;
 
 $('sfx').onclick = () => setSfx(!sfxOn);
-$('sfx').textContent = sfxOn ? 'SONIDO ON' : 'SONIDO OFF';
-$('sfx').setAttribute('aria-pressed', String(sfxOn));
+paintSfx();
 // arranque escalonado de las piezas
 document.querySelectorAll('.remote, .card').forEach((el, i) => el.style.setProperty('--i', i));
 
@@ -529,7 +608,7 @@ document.querySelectorAll('.remote, .card').forEach((el, i) => el.style.setPrope
 const VIEW_KEY = 'tv-remote-view';
 function setView(view, save = true) {
   document.body.dataset.view = view;
-  $('viewBtn').textContent = view === 'control' ? 'VER TODO' : 'SOLO CONTROL';
+  $('viewBtn').textContent = t(view === 'control' ? 'view.full' : 'view.control');
   if (save) localStorage.setItem(VIEW_KEY, view);
 }
 let cfgTouched = false;
@@ -541,10 +620,83 @@ $('viewBtn').onclick = () => { SFX.nav(true); setView(document.body.dataset.view
 $('cfgBtn').onclick = () => { SFX.nav(true); cfgTouched = true; setConfig($('config').hidden); };
 setView(localStorage.getItem(VIEW_KEY) || (matchMedia('(max-width: 860px)').matches ? 'control' : 'full'), false);
 
+// ---------- perillas del gabinete ----------
+// Giran en los dos sentidos: mitad derecha (o rueda arriba, o flecha derecha) avanza; mitad izquierda retrocede.
+function knob(el, onStep) {
+  const step = (dir) => { flashIR(); onStep(dir); };
+  el.addEventListener('click', (e) => {
+    const r = el.getBoundingClientRect();
+    // e.detail === 0: click de teclado (Enter/Espacio), sin posición → avanza
+    step(e.detail !== 0 && e.clientX - r.left < r.width / 2 ? -1 : 1);
+  });
+  let wheelAt = 0;
+  el.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (Date.now() - wheelAt < 220) return; // un paso por gesto, no uno por evento
+    wheelAt = Date.now();
+    step(e.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+  el.addEventListener('keydown', (e) => {
+    const dir = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+    if (!dir) return;
+    e.preventDefault();
+    e.stopPropagation(); // que la flecha no llegue además a la tele
+    step(dir);
+  });
+}
+let chTurns = 0;
+knob($('knobCh'), (dir) => {
+  chTurns += dir;
+  $('knobCh').style.setProperty('--rot', `${chTurns * 30}deg`);
+  const key = dir > 0 ? 'ch_up' : 'ch_down';
+  flash(key);
+  press(key);
+});
+const THEME_KEY = 'tv-remote-theme';
+const THEMES = ['green', 'amber', 'mono', 'ice', 'laser', 'synth', 'pocket'];
+let themeTurns = 0; // vueltas acumuladas: el tema es themeTurns módulo la cantidad de temas
+function paintTheme(save) {
+  const n = THEMES.length;
+  const name = THEMES[((themeTurns % n) + n) % n];
+  document.body.dataset.theme = name;
+  $('knobTheme').style.setProperty('--rot', `${themeTurns * (360 / n)}deg`);
+  $('knobTheme').title = t('knob.theme', { name: t('theme.' + name) });
+  $('knobTheme').setAttribute('aria-label', $('knobTheme').title);
+  if (save) localStorage.setItem(THEME_KEY, name);
+}
+function setTheme(name, save = true) {
+  const i = Math.max(0, THEMES.indexOf(name));
+  const n = THEMES.length;
+  themeTurns += i - (((themeTurns % n) + n) % n); // el camino corto desde la posición actual
+  paintTheme(save);
+}
+knob($('knobTheme'), (dir) => {
+  themeTurns += dir;
+  paintTheme(true);
+  say(t('knob.theme', { name: t('theme.' + document.body.dataset.theme) }));
+  SFX.channel(true);
+  tune();
+});
+setTheme(localStorage.getItem(THEME_KEY) || 'green', false);
+
+// ---------- idioma ----------
+function relabel() {
+  $('langBtn').textContent = I18N.lang.toUpperCase();
+  paintSfx();
+  setView(document.body.dataset.view, false);
+  setTheme(document.body.dataset.theme, false);
+  refresh();
+}
+$('langBtn').onclick = () => { SFX.nav(true); I18N.setLang(I18N.lang === 'es' ? 'en' : 'es'); };
+I18N.onChange(relabel);
+I18N.apply();
+$('langBtn').textContent = I18N.lang.toUpperCase();
+
 function tick() {
   $('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 tick();
 setInterval(tick, 15000);
+if (demo) enterDemo();
 refresh();
-setInterval(refresh, 5000);
+setInterval(refresh, demo ? 1500 : 5000);
