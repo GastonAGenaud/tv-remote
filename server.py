@@ -2,6 +2,7 @@
 """Control remoto web para teles Samsung (Tizen) por red. Solo stdlib."""
 import argparse
 import base64
+import collections
 import concurrent.futures as cf
 import json
 import os
@@ -177,6 +178,8 @@ class SamsungTV:
         self.lock = threading.Lock()
         self.waiters = {}
         self.playing = False
+        self.events = collections.deque(maxlen=30)  # últimos eventos de la tele, para depurar
+        self.ime = None  # None = sin campo de texto activo; str = contenido actual
 
     # --- conexión ---
     def connect(self, host=None, wait=30):
@@ -228,6 +231,17 @@ class SamsungTV:
             while True:
                 msg = ws.recv()
                 ev = msg.get("event")
+                self.events.append({"t": round(time.time(), 1), "event": ev, "data": str(msg.get("data"))[:200]})
+                # La tele avisa cuándo hay un campo de texto activo y qué contiene.
+                if ev == "ms.remote.imeStart":
+                    self.ime = ""
+                elif ev == "ms.remote.imeUpdate":
+                    try:
+                        self.ime = base64.b64decode(msg.get("data", "")).decode(errors="replace")
+                    except Exception:
+                        pass
+                elif ev in ("ms.remote.imeEnd", "ms.remote.imeDone"):
+                    self.ime = None
                 if ev in self.waiters:
                     self.waiters.pop(ev).set_result(msg)
         except Exception:
@@ -397,10 +411,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             elif self.path == "/api/status":
-                data = {"host": tv.host, "state": tv.state}
+                data = {"host": tv.host, "state": tv.state, "ime": tv.ime}
                 if tv.host:
                     data.update(tv.info())
                 self._json(data)
+            elif self.path == "/api/events":
+                self._json(list(tv.events))
             elif self.path == "/api/apps":
                 self._json(tv.apps())
             else:

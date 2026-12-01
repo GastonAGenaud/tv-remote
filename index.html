@@ -226,6 +226,9 @@ async function refresh() {
     $("tvName").textContent = s.name || (s.host ? "Samsung TV" : "Sin tele conectada");
     const parts = [s.host, s.model, s.power === "on" ? "encendida" : s.power ? "apagada" : null].filter(Boolean);
     $("tvDetail").textContent = s.state === "connected" ? parts.join(" · ") : STATE_TEXT[s.state] || s.state;
+    const typing = s.ime !== null && s.ime !== undefined;
+    $("text").placeholder = typing ? "Teclado abierto en la tele: escribí acá" : "Con un buscador abierto en la tele (T)";
+    $("text").style.borderColor = typing ? "var(--ok)" : "";
   } catch (e) { $("tvDetail").textContent = "El server local no responde"; $("dot").className = "dot none"; }
 }
 
