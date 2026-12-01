@@ -192,6 +192,7 @@ async function refresh() {
     $('standby').classList.remove('on');
     $('osdChannel').textContent = e.status === 401 ? 'BLOQUEADO' : 'SIN SEÑAL';
     $('osdName').textContent = '';
+    $('osdApp').textContent = '';
     $('tvDetail').textContent = e.status === 401 ? 'Ingresá la contraseña de acceso' : (e.status ? e.message : 'El server no responde');
     showVolume(null);
     return;
@@ -207,6 +208,7 @@ async function refresh() {
   $('standby').classList.toggle('on', connected);
   $('osdChannel').textContent = connected ? 'AV 1' : s.state === 'connected' ? 'STANDBY' : 'SIN SEÑAL';
   $('osdName').textContent = connected ? (s.name || 'SAMSUNG TV').toUpperCase() : '';
+  $('osdApp').textContent = connected ? (s.app ? '▶ ' + s.app.toUpperCase() : 'TV / HDMI') : '';
   showVolume(connected ? s.volume : null, s.muted);
   const typing = s.ime !== null && s.ime !== undefined;
   $('text').placeholder = typing ? 'Teclado abierto en la tele: escribí acá' : 'Con un teclado abierto en la tele (T)';

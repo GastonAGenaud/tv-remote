@@ -55,7 +55,7 @@ de texto enmascarados, ping/pong y fragmentación. Evita depender de un paquete 
 ### Info y apps: REST en 8001
 
 - `GET /api/v2/` → nombre, modelo, `PowerState`, `wifiMac`.
-- `GET /api/v2/applications/<appId>` → 200 si la app está instalada.
+- `GET /api/v2/applications/<appId>` → 200 si la app está instalada; `visible: true` si está en primer plano.
 - `POST /api/v2/applications/<appId>` → la abre.
 
 Muchos modelos no responden el evento `ed.installedApp.get`, así que la lista de apps combina esa
@@ -111,6 +111,7 @@ Errores: `400` entrada inválida, `401` falta contraseña, `403` host/origen/usu
 - Rutas relativas (`api/...`, `static/...`) para poder publicarse en una subruta.
 - Sin scripts ni estilos en línea, para que la política de contenido (CSP) sea estricta.
 - Los íconos son mapas de 8×8 dibujados como rectángulos SVG (`ICONS` en `app.js`).
+- La curvatura del tubo es un `clip-path: polygon()` con bordes parabólicos (profundidad en `--bx` y `--by`).
 - La estática de la pantalla es un `canvas` de 160×90 escalado con `image-rendering: pixelated`.
 - Respeta `prefers-reduced-motion`: sin animación de encendido, parpadeo ni estática animada.
 

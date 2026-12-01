@@ -12,6 +12,7 @@
 </head>
 <body>
 <div class="tv">
+  <div class="bezel">
   <div class="tube">
     <div class="content">
       <header class="top">
@@ -89,15 +90,17 @@
         <section class="side">
           <div class="card">
             <h2>Pantalla</h2>
+            <div class="screen-frame">
             <div class="screen" id="screen">
               <canvas id="static" width="160" height="90" aria-hidden="true"></canvas>
               <div class="osd">
                 <div class="osd-top"><span id="osdChannel">SIN SEÑAL</span><span id="osdKey"></span></div>
-                <div class="osd-mid" id="osdName"></div>
+                <div class="osd-mid"><span id="osdName"></span><small id="osdApp"></small></div>
                 <div class="osd-bottom" id="osdVol" hidden>
                   <span id="osdVolLabel">VOL</span><span class="bar" id="volBar"></span><span id="volNum">--</span>
                 </div>
               </div>
+            </div>
             </div>
             <label class="vol-row" for="volume">VOLUMEN
               <input type="range" id="volume" min="0" max="100" step="1" value="0" disabled>
@@ -156,6 +159,7 @@
         </section>
       </main>
     </div>
+  </div>
   </div>
 
   <footer class="cabinet">

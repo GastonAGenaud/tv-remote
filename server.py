@@ -250,6 +250,7 @@ class SamsungTV:
         self.ime = None  # None = sin campo de texto activo; str = contenido actual
         self.events = collections.deque(maxlen=30)
         self._info = (0, {})
+        self._installed = None  # appIds conocidos que la tele tiene instalados
 
     def _save(self):
         save_config(self.settings.config_path,
@@ -262,6 +263,7 @@ class SamsungTV:
                 host = tv_address(host)
                 if host != self.host:
                     self.host, self.token, self.pin, self.mac = host, None, None, None
+                    self._installed = None
             if not self.host:
                 raise ValueError("Falta la IP de la tele")
             self._close()
@@ -298,7 +300,13 @@ class SamsungTV:
             event = msg.get("event")
             if event != "ms.channel.connect":
                 ws.close()
+                log("INFO", f"la tele {self.host} respondió {str(event)[:60]!r} al conectar")
+                if event == "ms.channel.timeOut":
+                    self.state = "offline"
+                    return {"ok": False, "message": "El aviso de la tele venció sin aceptarse. Tocá Conectar de "
+                                                    "nuevo y elegí Permitir con el control físico."}
                 self.state = "denied" if event == "ms.channel.unauthorized" else "offline"
+                self.token = None  # un token viejo o de otro equipo no sirve: la próxima vez se pide permiso
                 return {"ok": False, "message": "La tele rechazó la conexión. Habilitá este control en Ajustes → "
                                                 "General → Administrador de dispositivos externos."}
             self.token = msg.get("data", {}).get("token") or self.token
@@ -460,8 +468,28 @@ class SamsungTV:
                 data["muted"] = "<CurrentMute>1" in self._soap("GetMute")
             except Exception:
                 pass
+            data["app"] = self.foreground()
         self._info = (time.time(), data)
         return data
+
+    def _app_state(self, app_id):
+        try:
+            return http_json(f"http://{self.host}:8001/api/v2/applications/{app_id}", timeout=2)
+        except Exception:
+            return None
+
+    def foreground(self):
+        """Nombre de la app que la tele tiene en primer plano, o None (tele en vivo, HDMI, inicio)."""
+        with cf.ThreadPoolExecutor(16) as ex:
+            if self._installed is None:
+                states = dict(zip(KNOWN_APPS, ex.map(self._app_state, KNOWN_APPS)))
+                self._installed = [a for a, st in states.items() if st]
+            else:
+                states = dict(zip(self._installed, ex.map(self._app_state, self._installed)))
+        for app_id, st in states.items():
+            if st and st.get("visible"):
+                return KNOWN_APPS[app_id]
+        return None
 
     def apps(self):
         if not self.host:

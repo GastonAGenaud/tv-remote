@@ -12,7 +12,7 @@ no necesita la nube ni dependencias: un archivo Python y una página.
 
 - **Control completo**: cruceta, OK, atrás, inicio, salir, volumen, canales, reproducción, fuente, menú.
 - **Volumen real**: lee y fija el volumen de la tele (barra en pantalla y deslizador).
-- **Apps**: lista las instaladas y las abre.
+- **Apps**: lista las instaladas, las abre y muestra cuál está en primer plano.
 - **YouTube**: abre una búsqueda o reproduce un link pegado.
 - **Texto**: escribe en la tele cuando hay un teclado de Samsung abierto.
 - **Encendido**: Wake-on-LAN si la tele lo tiene habilitado.
