@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 HERE = Path(__file__).resolve().parent
 STATIC_DIR = HERE / "static"
 STATIC = {
@@ -32,6 +32,7 @@ STATIC = {
     "app.js": "text/javascript; charset=utf-8",
     "voice.js": "text/javascript; charset=utf-8",
     "favicon.svg": "image/svg+xml",
+    "manifest.webmanifest": "application/manifest+json",
 }
 MAX_BODY = 4096
 
@@ -607,7 +608,7 @@ class Denied(Exception):
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
-        "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; "
+        "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "SAMEORIGIN",

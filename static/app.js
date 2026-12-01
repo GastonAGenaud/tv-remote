@@ -33,6 +33,8 @@ const ICONS = {
   mute: ['...#....', '..##....', '####.#.#', '####..#.', '####.#.#', '..##....', '...#....', '........'],
   tools: ['........', '#.#####.', '........', '#.#####.', '........', '#.#####.', '........', '........'],
   info: ['...##...', '...##...', '........', '..###...', '...##...', '...##...', '..####..', '........'],
+  instagram: ['.######.', '#.....##', '#.####.#', '#.#..#.#', '#.#..#.#', '#.####.#', '#......#', '.######.'],
+  globe: ['..####..', '.#.##.#.', '#..##..#', '########', '########', '#..##..#', '.#.##.#.', '..####..'],
   mic: ['..####..', '..####..', '..####..', '#.####.#', '#.####.#', '.######.', '...##...', '..####..'],
 };
 const SVG = 'http://www.w3.org/2000/svg';
@@ -121,7 +123,7 @@ const KEY_SFX = {
 function setSfx(on) {
   sfxOn = on;
   localStorage.setItem(SFX_KEY, on ? 'on' : 'off');
-  $('sfx').textContent = on ? 'SFX ON' : 'SFX OFF';
+  $('sfx').textContent = on ? 'SONIDO ON' : 'SONIDO OFF';
   $('sfx').setAttribute('aria-pressed', String(on));
   if (on) SFX.ok(true);
 }
@@ -142,6 +144,7 @@ async function api(path, body) {
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) {
     $('loginCard').hidden = false;
+    setConfig(true);
     if (token) { token = ''; localStorage.removeItem(TOKEN_KEY); }
   }
   if (!r.ok || data.error) throw Object.assign(new Error(data.error || r.statusText), { status: r.status });
@@ -282,7 +285,7 @@ document.addEventListener('keydown', (e) => {
 // ---------- estado ----------
 const STATE_TEXT = {
   connecting: 'Esperando que aceptes en la tele…', denied: 'La tele rechazó la conexión',
-  offline: 'Sin conexión con la tele', none: 'Escribí la IP o tocá Buscar',
+  offline: 'Sin conexión con la tele', none: 'Abrí CONFIG y conectá la tele',
   cert_changed: 'El certificado de la tele cambió: tocá Olvidar y reconectá',
 };
 let lastApp;
@@ -316,7 +319,10 @@ async function refresh() {
   $('dot').className = 'dot ' + (s.state === 'connected' ? 'device' : s.state === 'connecting' ? 'unauthorized' : 'offline');
   if (s.host && !$('host').value && document.activeElement !== $('host')) $('host').value = s.host;
   $('tvName').textContent = s.name || (s.host ? 'Samsung TV' : 'Sin tele conectada');
-  const parts = [s.host, s.model, s.power === 'on' ? 'encendida' : s.power ? 'apagada' : null].filter(Boolean);
+  const parts = [s.power === 'on' ? 'encendida' : s.power ? 'apagada' : null, connected ? (s.app || 'TV / HDMI') : null,
+    connected && typeof s.volume === 'number' ? (s.muted ? 'MUTE' : 'VOL ' + s.volume) : null].filter(Boolean);
+  // Sin tele elegida, o rechazada: la configuración se abre sola una vez.
+  if ((!s.host || s.state === 'denied' || s.state === 'cert_changed') && !cfgTouched) setConfig(true);
   $('tvDetail').textContent = s.state === 'connected' ? parts.join(' · ') : STATE_TEXT[s.state] || s.state;
   $('screen').classList.toggle('on', connected);
   $('standby').classList.toggle('on', connected);
@@ -513,10 +519,27 @@ $('voice').onclick = toggleVoice;
 if (!SR) { $('voice').disabled = true; $('voice').title = 'Este navegador no reconoce voz (usá Chrome, Edge o Safari)'; }
 
 $('sfx').onclick = () => setSfx(!sfxOn);
-$('sfx').textContent = sfxOn ? 'SFX ON' : 'SFX OFF';
+$('sfx').textContent = sfxOn ? 'SONIDO ON' : 'SONIDO OFF';
 $('sfx').setAttribute('aria-pressed', String(sfxOn));
 // arranque escalonado de las piezas
 document.querySelectorAll('.remote, .card').forEach((el, i) => el.style.setProperty('--i', i));
+
+// ---------- vistas ----------
+// "control": solo el control (default en celular). "full": control + pantalla, voz, texto y apps.
+const VIEW_KEY = 'tv-remote-view';
+function setView(view, save = true) {
+  document.body.dataset.view = view;
+  $('viewBtn').textContent = view === 'control' ? 'VER TODO' : 'SOLO CONTROL';
+  if (save) localStorage.setItem(VIEW_KEY, view);
+}
+let cfgTouched = false;
+function setConfig(open) {
+  $('config').hidden = !open;
+  $('cfgBtn').setAttribute('aria-expanded', String(open));
+}
+$('viewBtn').onclick = () => { SFX.nav(true); setView(document.body.dataset.view === 'control' ? 'full' : 'control'); };
+$('cfgBtn').onclick = () => { SFX.nav(true); cfgTouched = true; setConfig($('config').hidden); };
+setView(localStorage.getItem(VIEW_KEY) || (matchMedia('(max-width: 860px)').matches ? 'control' : 'full'), false);
 
 function tick() {
   $('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

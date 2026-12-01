@@ -55,6 +55,8 @@ Los logs marcan con `WARN` los hosts rechazados, usuarios no autorizados y contr
 | "tu usuario de Tailscale no está autorizado" | Login fuera de `TV_REMOTE_TAILSCALE_USERS`, o entrás sin pasar por `tailscale serve` | Revisar la variable; entrar por la URL `https://…ts.net`. |
 | Pide contraseña en cada visita | El navegador no guarda `localStorage` (modo privado) | Usar una ventana normal. |
 | "demasiados intentos" | Bloqueo por fuerza bruta | Esperar un minuto. |
+| En el celular no abre | El teléfono no está en la red privada | Conectarlo a Tailscale (o a la misma red) y abrir la URL `https://…ts.net/tv-remote/`. |
+| No veo dónde conectar la tele | La configuración está oculta | Botón **CONFIG**, arriba a la derecha. |
 | Página sin estilos en la subruta | Falta la barra final en la URL | Entrar a `/tv-remote/`. |
 | "No pude abrir la conexión" | Tele apagada, en otra red, o el host no llega | `curl http://<tele>:8001/api/v2/` desde el host. |
 | "La tele no respondió" | No se aceptó el aviso en pantalla | Reconectar y aceptar con el control físico. |

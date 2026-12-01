@@ -5,6 +5,8 @@ no necesita la nube ni dependencias: un archivo Python y una página.
 
 ![Interfaz de TV·REMOTE](docs/screenshot.jpg)
 
+<img src="docs/screenshot-mobile.jpg" alt="Vista solo control en el celular" width="260">
+
 > A retro CRT-styled web remote for Samsung Tizen TVs. Pure Python stdlib, runs on your LAN,
 > ships with a Docker image and a security layer for exposing it over Tailscale.
 
@@ -19,6 +21,7 @@ no necesita la nube ni dependencias: un archivo Python y una página.
 - **Encendido**: Wake-on-LAN si la tele lo tiene habilitado.
 - **Teclado de la compu**: flechas, Enter, Esc y atajos de una tecla.
 - **Tele de tubo**: vidrio curvo, scanlines, haz de barrido, nieve sin señal y efectos de sonido 8-bit (se apagan con `S`).
+- **Dos vistas**: *solo control* (la que abre en el celular) o con todos los paneles; la conexión y los atajos quedan detrás de **CONFIG**.
 - **Seguro por defecto**: solo escucha en `localhost`; para exponerlo exige contraseña o identidad de Tailscale.
 
 ## Arranque rápido
@@ -74,6 +77,19 @@ Si `TV_REMOTE_HOST` no es local y no hay contraseña ni usuarios de Tailscale, e
 | `T` / `Y` | escribir texto / buscar en YouTube |
 | `V` | hablar un comando |
 | `S` | sonido sí / no |
+
+## En el celular
+
+Abrí la misma URL desde el teléfono (conectado a tu red privada, por ejemplo con Tailscale). Arranca
+en **solo control**: nada más que el control, con botones grandes. Tres botones arriba:
+
+| Botón | Hace |
+|---|---|
+| `VER TODO` / `SOLO CONTROL` | alterna entre el control solo y la vista con pantalla, voz, texto y apps |
+| `SONIDO ON` / `OFF` | silencia los efectos de sonido |
+| `CONFIG` | abre conexión con la tele, acceso y atajos |
+
+Se puede instalar como app: en el menú del navegador, *Agregar a pantalla de inicio*.
 
 ## Comandos de voz
 

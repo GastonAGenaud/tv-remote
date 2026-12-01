@@ -111,6 +111,8 @@ Errores: `400` entrada inválida, `401` falta contraseña, `403` host/origen/usu
 ## Interfaz
 
 - Rutas relativas (`api/...`, `static/...`) para poder publicarse en una subruta.
+- Dos vistas en `body[data-view]`: `control` (solo el control, default bajo 860 px) y `full`. La elección se guarda en `localStorage`. La configuración (`#config`) está oculta y se abre sola si no hay tele elegida, si fue rechazada o si falta la contraseña.
+- `static/manifest.webmanifest` permite instalarla como app en el teléfono.
 - Sin scripts ni estilos en línea, para que la política de contenido (CSP) sea estricta.
 - Los íconos son mapas de 8×8 dibujados como rectángulos SVG (`ICONS` en `app.js`).
 - La curvatura del tubo es un `clip-path: polygon()` con bordes parabólicos (profundidad en `--bx` y `--by`).

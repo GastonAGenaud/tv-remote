@@ -1,0 +1,12 @@
+{
+  "name": "TV Remote",
+  "short_name": "TV Remote",
+  "description": "Control remoto retro para teles Samsung",
+  "start_url": "../",
+  "scope": "../",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#020403",
+  "theme_color": "#050a07",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
